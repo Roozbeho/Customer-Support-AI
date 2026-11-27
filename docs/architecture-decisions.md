@@ -1,53 +1,81 @@
-# Architecture decision records (ADR)
+# Architecture decision records
 
-**Status:** Initial user-selected decisions; pending technical validation in Planning Mode. Do not present these as implemented. The planner must confirm compatibility, document unresolved alternatives and obtain approval for material changes.
+**Status** Revised proposals pending explicit plan approval. The storage substitution has conditional user authorization and awaits live qualification. These records describe decisions and verification gates. See the [independent findings](architecture-review.md) and [revised milestones](implementation-plan.md#4-milestones-and-acceptance-gates).
 
-| ADR | Decision | Alternatives | Rationale / trade-offs |
-|---|---|---|---|
-| 001 | Modular monolith + independent workers | Microservices; traditional monolith | Shared business consistency and lower complexity; scale slow workers independently. Requires explicit boundaries. |
-| 002 | FastAPI + Pydantic | Django/DRF; NestJS | Python AI ecosystem, typed contracts and API-first development. Admin/auth features need deliberate implementation. Async API does not make inference nonblocking; use workers. |
-| 003 | PostgreSQL + SQLAlchemy + Alembic | MySQL; MongoDB | Strong relationships/transactions and JSONB for flexible metadata. Requires migration/index discipline. |
-| 004 | MinIO S3-compatible object storage | DB binaries; filesystem; managed S3 | Separates large recordings from relational data; private object access and migration-friendly adapter. Cross-system consistency needs explicit reconciliation. Validate supported image/license. |
-| 005 | RabbitMQ + Celery | Redis broker; Kafka; Temporal | Task routing and worker ecosystem appropriate for current jobs. At-least-once delivery; requires idempotency and durable orchestration. Confirm actual transport support for confirms/DLQ. |
-| 006 | Redis non-authoritative | Memcached; no cache | Useful for caching and rate limiting. Correct business processing must not depend on cache survival. |
-| 007 | Transactional outbox + DB-backed state | Direct publish; in-memory workflow | Avoids lost scheduling on partial DB/broker failure; may publish duplicates. Requires consumer dedup, fencing, reconciliation. |
-| 008 | Keycloak/OIDC + application RBAC | Custom passwords; managed IdP | Avoid implementing password auth. Need issuer/audience/JWKS and explicit resource policy. Local role source must be unambiguous. |
-| 009 | Parallel decision/extraction on original transcript | Sequential LLM summary → Mizan | Reduces summary-induced classification error; preserves evidence. Multi-complaint alignment remains a future challenge. |
-| 010 | Mock AI now, providers later | Real models in Part 1 | CPU-only repeatable tests and stable contracts. Mock quality and latency do not prove real inference behavior. |
-| 011 | Docker Compose + Nginx | Kubernetes; direct install | Reproducible initial development. Not HA; production scale later. |
-| 012 | Stage-gated verification with real infra | Only mocked/eager tests | Detect integration and crash/concurrency bugs. Higher execution cost; isolate tests and record actual evidence. |
-| 013 | Versioned immutable outputs | Overwrite model decisions | Reproducibility and human-correction audit. Requires lineage and reprocessing dedup policy. |
-| 014 | No external side effects in mock mode | Real CRM notifications | Prevent synthetic data from entering company systems. Mock intents only. |
-| 015 | Structured logs + basic Prometheus | Full observability platform immediately | Operational visibility without early overengineering. Tracing/dashboards later. |
+| ADR | Decision | Alternatives considered and trade-offs |
+|---|---|---|
+| 001 | Modular monolith with independent workers | Shared business rules and fewer consistency boundaries than microservices. Scale audio, text and routing workers independently. |
+| 002 | FastAPI and Pydantic v2/Settings | Compared with Django/DRF and non-Python stacks. Typed OpenAPI and Python model ecosystem. Bound synchronous storage and media work outside the async event loop. |
+| 003 | PostgreSQL, SQLAlchemy 2.x, Psycopg 3 and Alembic | Compared with document and alternative relational stores. Use constraints and transactional locks for business state and history, with explicit migration and fork-safe connection management. |
+| 004 | Private S3-compatible SeaweedFS storage via boto3 | Replace the archived vulnerable MinIO Community build, subject to live qualification. Retain the generic adapter, private access and cross-system reconciliation. |
+| 005 | RabbitMQ quorum queues and Celery prefork | Keep the mandated stack and three work queues. Confirmed at-least-once dispatch with observable quarantine. Single-node Compose keeps one broker failure domain. |
+| 006 | Redis for expendable cache and throttling | Short safe catalog TTL and invalidation, with atomic rate counters. Upload admission fails closed when Redis abuse controls are unavailable. Reads retain proxy throttling and database correctness. |
+| 007 | Transactional outbox, PostgreSQL state and recovery | Avoid acceptance followed by a best-effort publish. State transitions, outcomes and outbox scheduling commit together. Expect duplicate transport attempts. |
+| 008 | Keycloak authentication, PostgreSQL RBAC and resource authorization | Keep token validation and business permissions distinct. Check current scopes on reads, writes and replays. |
+| 009 | Independent classification and extraction from the original transcript | Classification uses original evidence and pinned policy. Persist branch state and join before routing. Summary prose has no decision authority. |
+| 010 | Mock AI providers in Part 1 | CPU-only typed fixtures. Defer native serving, weights and real quality/throughput measurement. |
+| 011 | Docker Compose and two Nginx entry points | Loopback-facing edge and private S3-only proxy from the same image. Single-node development infrastructure. Future HA and TLS topology need later qualification. |
+| 012 | Stage-gated verification on real infrastructure | Use isolated Compose suites, live Celery, all required cases and measured evidence. Unit mocks serve component development. |
+| 013 | Immutable results and stable call-level issue identity | Retry preserves finished work. Reprocess creates a new version. Manual linkage costs reviewer time and avoids guessing cross-run equivalence. |
+| 014 | Disable external side effects in mock mode | Persist synthetic notification intent only. Reject mock providers in production and restrict egress in development/test. |
+| 015 | Structured logs and basic Prometheus | Correlation IDs and a bounded label set. Defer distributed tracing and dashboards. |
 
-## Required ADR format for planning and implementation
+## ADR 004 — Private S3 storage on SeaweedFS
 
-For each significant additional decision, append:
+**Date** Nov 27, 2026
 
-```text
-ADR ID / title:
-Status: Proposed / Approved / Superseded
-Date:
-Context and constraints:
-Options considered:
-Decision:
-Rationale:
-Consequences and risks:
-Mitigation:
-Affected contracts/files/milestones:
-Verification method:
-Approval (if required):
-```
+**Status** Substitution conditionally authorized. Revised plan and live qualification pending.
 
-## Decisions the planner must explicitly resolve
+**Affected scope** Specification §§3, 4.2, 4.5, 4.7, 7 and milestones M2, M6, M7, M12–M14.
 
-- Compatible Python/dependency/container versions; MinIO distribution/licensing; PostgreSQL driver URLs and sync/async process boundaries.
-- Upload reservation/finalization/reconciliation and idempotency fingerprint concurrency; recovery and safe cleanup grace periods.
-- Celery-compatible event envelope, publisher confirms and mandatory routing; durable queue type; retry owner; late acknowledgements and crash recovery; invalid message quarantine.
-- Stage claim, heartbeat, lease and fencing design; join transaction; dedup scope and retry versus reprocessing semantics.
-- Immutable routing policy snapshots; historical department data; preventing duplicate tickets across reprocessing runs.
-- Keycloak issuer/JWKS deployment, application role provisioning/revocation and permission matrix; mock-mode isolation.
-- Liveness/readiness/degraded dependencies; rate-limit failure behavior; bounded resource defaults and safe test isolation.
-- Migration/seed startup order, test commands, CI resource limits, and meaningful milestone gates.
+The prior MinIO Community pin has published issues affecting object integrity, with upstream fixes in a different edition. Proprietary license-file dependencies are outside the user's selected direction. Use the Apache-2.0 SeaweedFS 4.55 image pinned in the [plan](implementation-plan.md#2-toolchain-and-deployment-baseline). Review advisories and verify provenance again against the image under qualification. The original requirements for private storage, durability, cleanup and live operation remain mandatory. See [the upstream evidence and alternatives](architecture-review.md#storage-decision-and-evidence).
 
-Record unresolved choices and ask only blocking questions. Do not rewrite this file as though decisions were approved when approval has not occurred.
+Use the generic `ObjectStorage` interface and boto3 SigV4. Deploy one SeaweedFS server with a dedicated PostgreSQL filer database, persistent master/volume data and explicit volume fsync at the bucket path. Isolate all control listeners. Keep separate scoped identities for bootstrap, upload, read and maintenance. Enable filer and volume signing, private buckets and public-access blocking. Restrict the internal proxy to ordinary S3 operations. Use authenticated API streaming for playback, and test real SigV4 presigned GET as an adapter capability.
+
+Reserve an immutable attempt before PUT, require checksum and bounded readback, and finalize registration, job and outbox in one PostgreSQL commit after storage verification. Fence cleanup, retain tombstones, verify exact digest on restoration and preserve metadata history. Replays from retained registration bindings are reauthorized. This increases bounded I/O and makes the isolated filer database a storage dependency. Part 1 makes a single-node deployment. Qualify future multi-node replication and disaster recovery separately.
+
+M2 proves signed SDK operations, identity and network negatives, multipart/abort, presigns, checksum/conditional writes and abrupt restart persistence. M6/M7 inject crashes across both commit boundaries and require transactional scope and retry behavior. If a mandatory requirement remains unmet, test Garage then Ceph RGW against the same requirements and return with the results for a replacement decision.
+
+## ADRs 005 and 007 — Delivery, outbox and execution recovery
+
+**Date** Nov 27, 2026
+
+**Status** Proposed as part of the revised plan.
+
+**Affected scope** M7, M8, M10, M13 and E06–E08, E12–E14.
+
+Use three durable quorum work queues, strict versioned Celery v2 JSON envelopes and a private quarantine target. Broker ACK plus no mandatory return is evidence of routed acceptance. Use tokened publisher claims and close uncertain channels. The outbox has one stable event per stage and generation. An uncertain send or a confirmed-but-unclaimed dispatch reuses that row and ID, with bounded re-arm; an execution retry increments generation. Duplicate broker deliveries remain normal.
+
+Use database leases and heartbeats. Claim current eligible work, run outside a transaction, then commit artifacts, effects, processed marker and downstream scheduling under the fence. Use separate lock statements so join predicates read committed branch updates. Recover stalled queues and expired leases independently of Celery acknowledgment and broker delivery limits. Persist and audit PostgreSQL-controlled retries with bounded attempts/epochs. Use raw quarantine for restricted diagnosis and fresh authorized transitions for recovery.
+
+Prove NACK and return handling, confirm-before-mark and effect-before-ACK crashes, competing publishers, slow-queue re-arm, database outages, real hard timeouts, child loss and poison redaction. Compare persisted outcomes and row identities after recovery.
+
+## ADR 008 — OIDC trust boundary and scoped resource access
+
+**Date** Nov 27, 2026
+
+**Status** Proposed as part of the revised plan.
+
+**Affected scope** M4, M6, M7, M11, M12 and E11.
+
+Validate exact public issuer, API audience, allowed algorithm, permitted token type and clients, lifetime and subject against fixed-URL key discovery. Map issuer/subject to PostgreSQL roles and current resource scopes. Restrict scripts and admin paths to their intended environment. Audit privileged operations. Serialize last-administrator changes. Separate full recording and transcript permission from department tickets and approved evidence. Managers explicitly assign open reviews. The current assignment controls reviewer access. Authorize replay and scope lists, counts and nested responses at query time.
+
+Verify real browser and service-client assertions, rotation, active-token local revocation, stale optimistic versions, cross-department access, proxy forwarding and reviewer assignment/revocation. Protected streaming checks current scope at each request and consumes API bandwidth.
+
+## ADRs 009 and 013 — Independent model inputs, immutable provenance and issue identity
+
+**Date** Nov 27, 2026
+
+**Status** Proposed as part of the revised plan.
+
+**Affected scope** M3, M9–M11 and E02–E04, E10, E12–E13.
+
+Pin providers and policy per run. Schedule independent classifier and extractor from the committed original transcript. Summarize after extraction. Persist separate validated branch artifacts and gate routing via PostgreSQL. Summary prose is presentation only. Preserve original predictions, correction history and source coordinates when reprocessing. Stage retry carries the same successful siblings and provider bindings.
+
+Aggregate, align and validate deterministic mocks in one routing stage while retaining separate artifacts. Create one ticket per stable call issue. A reviewer links a reprocessed candidate to a same-call issue. A support manager can authorize an explicitly distinct issue under the call lock, expected version and audited reason. Ticket access and owner are derived from verified current assignments. Semantic equivalence between real model runs remains a future business decision.
+
+Verify both completion orders and branch failures, repeated callbacks, unchanged routing under summary variation, different per-run extraction IDs, competing review decisions, reprocessing versus retry, and reassignment versus department deactivation.
+
+## Change record format
+
+For each material future decision, record its ID and title, date, status, context, options, decision, consequences, mitigation, affected contracts and milestones, verification and approval state. Update the matching specification references or mark a superseding deviation explicitly. Record executed evidence in [implementation progress](implementation-progress.md).

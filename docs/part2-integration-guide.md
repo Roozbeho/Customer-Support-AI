@@ -1,6 +1,6 @@
 # Part 2 integration guide — required interface design
 
-**Status:** Forward-compatibility specification, not an implemented integration. Part 1 must establish these contracts using mocks and document actual import paths and extension points before handoff.
+**Status** Forward-compatibility specification aligned with the revised Part 1 proposal. Part 1 establishes these contracts using mocks and records actual import paths and verification at handoff. The revised plan is pending explicit approval.
 
 ## 1. Future AI models
 
@@ -27,7 +27,9 @@ flowchart TD
     V --> R[Human review or tickets]
 ```
 
-Mizan receives original full transcript or original segments, department definitions and policy — NEVER generated summary as primary input. LLM independently receives original transcript and identifies evidence segment IDs, complaints and summaries. The summary may use extraction context. For future multi-complaint alignment, the backend can resolve IDs to original evidence and reclassify those original segments with Mizan, optionally adding surrounding original context. Preserve original call-level scores. Never blindly assign each extracted complaint to every predicted department. If classification and extraction disagree, evidence invalid/missing, or assignment uncertain, send for review. Part 1 alignment is deterministic mock logic only.
+Mizan receives the original full transcript or original segments and the pinned department definitions and policy. The independently scheduled extractor receives the same immutable original transcript. The summarizer may use extraction context and original evidence. Keep summary prose out of Mizan requests and routing facts, including complaint existence, evidence, priority and department. The join can require a structurally valid summary artifact while routing relies on independent decisions and original evidence.
+
+For future multi-complaint alignment, the backend can resolve evidence IDs to original segments and reclassify those originals with Mizan, optionally adding surrounding original context. Preserve call-level scores. Never broadcast all predicted departments to every complaint. Send disagreements, uncertain assignments or unsafe evidence to review. Part 1 aligns complaints with deterministic fixtures only.
 
 ## 3. Typed provider contracts
 
@@ -35,7 +37,7 @@ Implement Pydantic schemas, versioned contract boundaries and typed protocols/ad
 
 ### ASR: SpeechRecognitionProvider
 
-Input: call/job/audio IDs, authorized object reference, processing config; output:
+Input includes call/job/audio IDs, an authorized opaque audio reference and pinned processing configuration. Use the provider-independent Part 1 `ObjectStorage` contract to resolve the original. Keep SeaweedFS details, boto3 and credentials inside the infrastructure adapter. A model adapter receives an authorized, bounded input through the application boundary. A future remote serving transport needs separate, scoped authorization. Output example:
 
 ```json
 {
@@ -45,11 +47,11 @@ Input: call/job/audio IDs, authorized object reference, processing config; outpu
 }
 ```
 
-Preserve immutable original text, separately normalized text, stable segment IDs scoped to transcript version, start/end timestamps in original audio coordinates, speaker and role (unknown allowed), optional confidence and model provenance. Validate timestamp order/ranges and references. Do not manufacture confidence where unavailable.
+Preserve immutable original text, separately normalized text, stable segment IDs scoped to transcript version, start/end timestamps in original audio coordinates, speaker and role (unknown allowed), optional confidence and model provenance. Validate timestamp order, range and references. Use zero-based, end-exclusive Unicode code-point offsets into original segment text for optional evidence spans. A future preprocessing adapter must map trimmed or resampled coordinates back to the original audio. Leave unavailable confidence null.
 
 ### DecisionModelProvider
 
-Input: original transcript/segments and version ID, active department definition/policy snapshot, permitted metadata, decision type. Output example:
+Input includes original transcript/segments and version ID, the run's pinned department definition and policy snapshot, permitted metadata and decision type. Output example:
 
 ```json
 {
@@ -85,11 +87,11 @@ Input: original transcript and extracted complaint references; output:
 }
 ```
 
-One summary per applicable complaint, consistent IDs, evidence references validated. Keep generated text distinguishable from original evidence. No generated summary in classifier request. No real hallucination/semantic-quality guarantees from mocks.
+Require one summary per applicable complaint, with consistent IDs and validated evidence references. Keep generated text distinguishable from original evidence. Document that mock tests prove contracts and provenance. Real semantic-quality measures belong to Part 2.
 
 ## 4. Provenance and durable orchestration
 
-Persist provider, model name/version/revision, prompt version, pipeline version, routing policy version, input/output artifact references, inference duration and timestamp, synthetic flag and config/quantization metadata where applicable. Null unavailable fields explicitly. Version results on reprocessing. Persist each branch completion; join checks required successful artifacts and is duplicate-safe, regardless of completion order. Retries resume only failed stages. If one branch fails permanently, record failure/review policy, never silently auto-route incomplete results. Fencing prevents stale workers from overwriting. Keep references stable across retries.
+Persist provider, model name/version/revision, prompt and contract version, pipeline and routing-policy version, input/output references, timing, synthetic flag and config/quantization metadata where applicable. Null unavailable fields explicitly. Pin provider and policy revisions for a run. Publish classification and extraction readiness together after the committed transcript. Record each branch completion, schedule only one routing stage after validated required artifacts are ready, and explicitly skip summarization for empty extraction. Resume eligible failed and dependency-blocked work under a new execution generation and preserve successful outputs. A terminal required branch failure prevents automatic routing. The routing stage retains separate aggregation, alignment, validation and decision artifacts. A reprocess creates new candidate IDs, links results via review to stable same-call issues, and preserves prior evidence and tickets.
 
 ## 5. Deterministic mock scenarios
 
@@ -102,7 +104,7 @@ Persist provider, model name/version/revision, prompt version, pipeline version,
 | multiple_departments | one primary and appropriate supporting assignments |
 | low_confidence | review, no automatic assignment |
 | unknown / insufficient_information | review |
-| resolved | behavior follows documented mock policy |
+| resolved | review under the development policy |
 | invalid_evidence | validation failure or review; no unsafe routing |
 | disagreement | review or deterministic alignment according to fixture |
 | transient_failure | bounded retry and recovery |
@@ -114,7 +116,9 @@ Synthetic audio fixtures and explicit development/test scenario selection only; 
 
 ## 6. Handoff requirements (implementation agent fills)
 
-Document actual files/classes and replacement steps for MockSpeechRecognitionProvider → TaranehSpeechRecognitionProvider; MockDecisionModelProvider → MizanDecisionModelProvider; MockInformationExtractionProvider and MockSummarizationProvider → LLM providers. Record exact input/output schemas, provider registry/config, timeout/retry policies, model server HTTP interface extension points, model metadata, artifact storage, queue ownership, GPU worker scaling, timestamp/role requirements, branch join and alignment extension. Explain how to run provider contract tests without GPUs. Do not implement/download real AI now. Do not promise zero schema evolution; keep migration-compatible versioned contracts and explain actual gaps.
+Document actual files/classes and replacement steps from mock ASR and decision providers to Taraneh and Mizan, and from mock extraction and summarization to LLM providers. Record exact schemas, registry/config, bounded timeouts and retry ownership, HTTP model-serving seams, metadata and artifact storage, queue ownership and future GPU scaling, source timestamp and role semantics, join and alignment. Prove independent CPU-only provider substitution and unchanged classification/routing when only summary wording changes. Leave real models and weights for Part 2. Describe version-compatible evolution and existing contract gaps.
+
+For Part 3, preserve stable API and issue IDs, source namespaces for telephony, versioned reference-only events, Persian Unicode and permission-checked byte-range playback. A future distributed object store may change deployment topology behind the adapter. Qualify coordinated PostgreSQL and storage backup/restore, replication and recovery separately. External effects require Part 3 integration and authorization. Part 1 records synthetic notification intents.
 
 Actual interface paths: **Not implemented yet**.
 Verified replacement tests: **Not run**.
