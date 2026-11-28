@@ -25,7 +25,7 @@ For each milestone append: date, revision, files modified, exact commands/exit s
 
 ## Mandatory manual download checkpoint (repeat when needed)
 
-Planned checkpoint after approval. The [acquisition batch](implementation-plan.md#manual-acquisition-batch) records the pinned commands, cache path and verification. Up to 12,577,196,894 bytes of model files remain. Review observed 10,701,029,376 bytes free on home. Confirm 16 GB or validate an alternate cache before handing off. Installed compatible torch/CUDA transfer is currently zero. The checkpoint has not started.
+Planned checkpoint after approval. The [acquisition batch](implementation-plan.md#manual-acquisition-batch) records the pinned commands, cache path and verification. Up to 12,577,196,894 bytes of model files remain. The November 28 filesystem recheck found 33,206,169,600 bytes available at the existing cache on `/home`, clearing the 16 GB allowance. Root, which holds `/tmp`, had 13,850,243,072 bytes available. Stage 1 rechecks capacity before handing off. Installed compatible torch/CUDA transfer is currently zero. The checkpoint has not started.
 
 ```text
 Checkpoint ID / status: WAITING_FOR_USER_DOWNLOAD
