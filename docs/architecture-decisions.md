@@ -1,6 +1,6 @@
 # Architecture decision records
 
-**Status** Revised proposals pending explicit plan approval. The storage substitution has conditional user authorization and awaits live qualification. These records describe decisions and verification gates. See the [independent findings](architecture-review.md) and [revised milestones](implementation-plan.md#4-milestones-and-acceptance-gates).
+**Status** Revised plan approved November 27, 2026. The storage substitution has conditional user authorization and awaits live qualification. These records describe decisions and verification gates. See the [independent findings](architecture-review.md) and [revised milestones](implementation-plan.md#4-milestones-and-acceptance-gates).
 
 | ADR | Decision | Alternatives considered and trade-offs |
 |---|---|---|
@@ -24,7 +24,7 @@
 
 **Date** Nov 27, 2026
 
-**Status** Substitution conditionally authorized. Revised plan and live qualification pending.
+**Status** Substitution conditionally authorized. Revised plan approved. Live qualification pending.
 
 **Affected scope** Specification §§3, 4.2, 4.5, 4.7, 7 and milestones M2, M6, M7, M12–M14.
 
@@ -40,7 +40,7 @@ M2 proves signed SDK operations, identity and network negatives, multipart/abort
 
 **Date** Nov 27, 2026
 
-**Status** Proposed as part of the revised plan.
+**Status** Approved as part of the revised plan. Verification pending.
 
 **Affected scope** M7, M8, M10, M13 and E06–E08, E12–E14.
 
@@ -54,7 +54,7 @@ Prove NACK and return handling, confirm-before-mark and effect-before-ACK crashe
 
 **Date** Nov 27, 2026
 
-**Status** Proposed as part of the revised plan.
+**Status** Approved as part of the revised plan. Verification pending.
 
 **Affected scope** M4, M6, M7, M11, M12 and E11.
 
@@ -66,7 +66,7 @@ Verify real browser and service-client assertions, rotation, active-token local 
 
 **Date** Nov 27, 2026
 
-**Status** Proposed as part of the revised plan.
+**Status** Approved as part of the revised plan. Verification pending.
 
 **Affected scope** M3, M9–M11 and E02–E04, E10, E12–E13.
 
@@ -76,6 +76,18 @@ Aggregate, align and validate deterministic mocks in one routing stage while ret
 
 Verify both completion orders and branch failures, repeated callbacks, unchanged routing under summary variation, different per-run extraction IDs, competing review decisions, reprocessing versus retry, and reassignment versus department deactivation.
 
+### Stable mock issue identity
+
+An automatic issue ID derives from the call ID and the sorted original segment ordinals and code-point offsets. Per-run extraction IDs remain the keys for candidate history. Reprocessed candidates enter review, where a same-call link keeps the existing ticket and primary assignment. A support manager can explicitly open a distinct issue. The route transaction locks department rows in ID order and compares their current activity and identity to the pinned policy before inserting assignments.
+
 ## Change record format
 
 For each material future decision, record its ID and title, date, status, context, options, decision, consequences, mitigation, affected contracts and milestones, verification and approval state. Update the matching specification references or mark a superseding deviation explicitly. Record executed evidence in [implementation progress](implementation-progress.md).
+
+### Celery delivery rejection and recovery
+
+The prefork consumer uses a narrow override for unknown, malformed and undecodable deliveries. It records a fixed rejection class and rejects into the restricted broker quarantine. The default Celery diagnostic path can include body and headers. Worker or database failures rely on durable lease expiry or confirmed-event rearm. If a database driver raises during outcome commit, the worker checks the durable processed-event marker before deciding whether to acknowledge.
+
+### Review follow-up on provider provenance
+
+The independent review confirmed three validation gaps. A missing classification score is represented as absent and prevents automatic assignment at any threshold. The original transcript has one canonical text representation, constructed by joining the ordered segment strings with U+0020. Summary items require valid, nonempty evidence. Unsafe candidates are omitted from summaries while their extraction and review history remain available. Existing stored artifacts stay immutable.

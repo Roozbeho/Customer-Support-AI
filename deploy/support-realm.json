@@ -1,0 +1,87 @@
+{
+  "realm": "${SUPPORT_REALM}",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "accessTokenLifespan": 300,
+  "clients": [
+    {
+      "clientId": "support-browser",
+      "publicClient": true,
+      "enabled": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${SUPPORT_ORIGIN}/docs/oauth2-redirect"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "support-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "support-api",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "support-ingest",
+      "secret": "${SUPPORT_INGEST_SECRET}",
+      "enabled": true,
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "support-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "support-api",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "28465e35-1ef0-4752-9f55-9c08a7e21c05",
+      "username": "synthetic-admin",
+      "email": "synthetic-admin@example.invalid",
+      "firstName": "Synthetic",
+      "lastName": "Administrator",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${SUPPORT_BROWSER_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "d8ea0949-fac9-4e2d-8579-b5b5f4332db4",
+      "username": "synthetic-reviewer",
+      "email": "synthetic-reviewer@example.invalid",
+      "firstName": "Synthetic",
+      "lastName": "Reviewer",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${SUPPORT_BROWSER_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

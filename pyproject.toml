@@ -1,0 +1,97 @@
+[project]
+name = "support-ai"
+version = "1.0.0"
+description = "Persian support call ingestion and synthetic processing"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic==1.20.1",
+    "amqp==5.3.1",
+    "boto3==1.44.12",
+    "celery==5.6.3",
+    "cryptography==50.0.2",
+    "fastapi==0.165.0",
+    "httpx==0.29.0",
+    "kombu==5.6.2",
+    "prometheus-client==0.26.0",
+    "psycopg[binary]==3.3.9",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.3",
+    "pyjwt==2.15.1",
+    "python-multipart==0.0.34",
+    "redis==8.2.0",
+    "sqlalchemy==2.0.58",
+    "starlette==1.10.0",
+    "uvicorn==0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+]
+
+[build-system]
+requires = ["uv_build==0.13.10"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = "==0.13.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "unit",
+    "api",
+    "integration",
+    "contract",
+    "security",
+    "resilience",
+    "e2e",
+    "m01",
+    "m02",
+    "m03",
+    "m04",
+    "m05",
+    "m06",
+    "m07",
+    "m08",
+    "m09",
+    "m10",
+    "m11",
+    "m12",
+    "m13",
+    "m14",
+    "e01",
+    "e02",
+    "e03",
+    "e04",
+    "e05",
+    "e06",
+    "e07",
+    "e08",
+    "e09",
+    "e10",
+    "e11",
+    "e12",
+    "e13",
+    "e14",
+    "e15",
+]

@@ -1,39 +1,48 @@
-# Customer Support AI — Part 1 specification and reviewed plan
+# Customer Support AI · Part 1
 
-The independent architecture review and revised plan are saved in this repository. **The revised plan awaits explicit approval.** Application code, application tests and live infrastructure verification are pending.
+A CPU-only backend for Persian support calls. The approved plan is being implemented in stages. All milestones through **M14** passed the prior local verification. The independent review fixes passed a fresh local verification run. Follow the [implementation progress](docs/implementation-progress.md) for live infrastructure results and outstanding gates.
 
-## How to use
+Part 1 uses synthetic inputs and fixture-driven AI providers. Use generated recordings and development identities. Production mode is disabled in this implementation.
 
-Extract the archive into your project repository root so that `AGENTS.md`, `docs/` and `prompts/` are visible to your coding agent. If the repository already contains these files, merge them carefully rather than overwriting your work. This README is a pack guide; the implementation agent must later create/update the actual application README while preserving these instructions as appropriate.
+## Local bootstrap
 
-1. Read `AGENTS.md`, the original specification, the architecture review and the revised plan. The earlier planner's proposal is retained for traceability.
-2. Resolve the blocking inputs and explicitly approve the saved revised plan before application implementation. The storage substitution is conditionally authorized. Establish live compatibility with the isolated SeaweedFS suite at M2.
-3. After approval, follow `prompts/03-implementation.md` milestone by milestone. Use an authorized Docker-enabled environment for the live gates and record measured results.
-4. Run `prompts/04-independent-code-review.md` against the actual implementation and preserve the findings.
-5. Use `prompts/05-fix-and-final-verification.md` to resolve findings and rerun gates. Start Part 2 after Part 1 acceptance.
+Use Python 3.12.16 and uv 0.13.10.
 
-The planned backend uses PostgreSQL, private S3-compatible SeaweedFS storage via boto3, RabbitMQ, prefork Celery, Redis, Keycloak and Nginx. Its mock Mizan and LLM extraction branches independently consume the committed original transcript. Single-node development uses only synthetic data. The [input register](docs/user-inputs-required.md) tracks the runner and deferred company inputs.
+```sh
+uv python install 3.12.16
+make setup
+make lint format-check typecheck
+make test PYTEST_ARGS='-m m01'
+uv run --locked python -m support_ai
+```
 
-## File guide
+The local server listens at `http://127.0.0.1:8000`. Use `GET /health/live` for liveness and `GET /openapi.json` for the OpenAPI schema. Readiness returns 503 until PostgreSQL is reachable and Alembic is at the required revision. Copy `.env.example` to `.env` to set local application options. Environment variables use the `SUPPORT_AI_` prefix.
 
-| File | Role |
-|---|---|
-| AGENTS.md | Persistent agent rules and execution modes |
-| docs/part1-specification.md | Original requirements and scope, with the conditional storage substitution recorded separately in ADR 004 |
-| docs/planning-output.md | Historical original proposal |
-| docs/architecture-review.md | Independent findings, SeaweedFS evidence and residual risks |
-| docs/architecture.md | Revised architecture, schema, APIs, authorization and reliability design |
-| docs/architecture-decisions.md | Revised decisions, trade-offs and verification conditions |
-| docs/implementation-plan.md | Revised 15-milestone roadmap and gates, pending explicit approval |
-| docs/test-plan.md | Mandatory component, real-infrastructure and resilience tests and E01–E15 |
-| docs/user-inputs-required.md | Approval, runner, qualification and deferred business inputs |
-| docs/part2-integration-guide.md | Future AI provider contracts and independent branches |
-| docs/implementation-progress.md | Initially empty evidence log; agent completes during work |
-| docs/final-verification-report.md | Initially unexecuted report; agent fills with measured results |
-| prompts/01-planning.md | First Plan Mode instruction |
-| prompts/02-architecture-review.md | Independent plan critique |
-| prompts/03-implementation.md | Execute approved milestones |
-| prompts/04-independent-code-review.md | Independent code and test audit |
-| prompts/05-fix-and-final-verification.md | Fix findings and final acceptance |
+## Infrastructure qualification
 
-Keep this pack in the repository across sessions. The agent should use the on-disk approved plan, actual code and verification records rather than relying on chat memory. Never put real credentials or customer recordings in these Markdown files. No GPU is required for Part 1. Real AI performance, production capacity and operational policies remain to be established in later phases.
+Use an isolated Docker runner. The Compose CLI plugin is the default. To use the standalone binary, pass `COMPOSE=docker-compose`. Development Compose publishes only the loopback Nginx listener at port 18080 by default. Storage and identity administration stay on private networks.
+
+See [deployment](docs/deployment.md) for how to run the M2 qualification. Use `make migrate seed` to apply the schema and load the synthetic catalog, then `make up STACK=pipeline` to start workers, the publisher and maintenance. The [API reference](docs/api-reference.md) describes authenticated registration, processing status, reprocessing, tickets and reviews.
+
+## Project documents
+
+- [Specification](docs/part1-specification.md), [architecture](docs/architecture.md), [architecture decisions](docs/architecture-decisions.md) and [independent architecture review](docs/architecture-review.md).
+- [Approved implementation plan](docs/implementation-plan.md), [test plan](docs/test-plan.md), [progress](docs/implementation-progress.md), [verification report](docs/final-verification-report.md) and [open inputs](docs/user-inputs-required.md).
+- [Historical planning proposal](docs/planning-output.md) and [future provider interfaces](docs/part2-integration-guide.md).
+
+## Upload a synthetic call
+
+Use the local Keycloak authorization-code flow with PKCE to obtain a browser token. The bootstrap administrator is `synthetic-admin` in the configured development realm. See the [authentication setup](docs/authentication.md) for client, realm and provisioning details. Configure test secrets outside Git.
+
+```sh
+curl -fsS http://127.0.0.1:18080/api/v1/calls \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -F 'recorded_at=2026-11-27T12:00:00Z' \
+  -F 'scenario=single_logistics' \
+  -F 'audio=@fixture.wav;type=audio/wav'
+```
+
+Use the returned `Location` to inspect processing and `GET /api/v1/tickets?call_id=<id>` to find the ticket. See the [mock scenarios](docs/mock-ai-providers.md) and [API reference](docs/api-reference.md).
+
+Run `make clean-gate` for a synthetic Compose verification run or see the [testing guide](docs/testing.md) for the dedicated test targets.

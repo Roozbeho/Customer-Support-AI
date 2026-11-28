@@ -1,6 +1,6 @@
 # Part 2 integration guide — required interface design
 
-**Status** Forward-compatibility specification aligned with the revised Part 1 proposal. Part 1 establishes these contracts using mocks and records actual import paths and verification at handoff. The revised plan is pending explicit approval.
+**Status** Forward-compatibility specification aligned with the revised Part 1 proposal. Part 1 establishes these contracts using mocks and records actual import paths and verification at handoff. The revised Part 1 plan was approved November 27, 2026.
 
 ## 1. Future AI models
 
@@ -120,6 +120,14 @@ Document actual files/classes and replacement steps from mock ASR and decision p
 
 For Part 3, preserve stable API and issue IDs, source namespaces for telephony, versioned reference-only events, Persian Unicode and permission-checked byte-range playback. A future distributed object store may change deployment topology behind the adapter. Qualify coordinated PostgreSQL and storage backup/restore, replication and recovery separately. External effects require Part 3 integration and authorization. Part 1 records synthetic notification intents.
 
-Actual interface paths: **Not implemented yet**.
-Verified replacement tests: **Not run**.
+Actual interface paths: `src/support_ai/providers.py`.
+Verified replacement tests: `make test-contract` passed 23 CPU-only contract cases..
 Part 2 readiness: **Pending Part 1 implementation**.
+
+### Provider output invariants
+
+Build `Transcript.full_text` by joining the ordered original segment texts with a single U+0020 space. Preserve the segment text byte-for-byte and express local evidence spans as zero-based, end-exclusive Unicode code-point offsets. A contradictory ASR payload fails before the original is stored or text branches are queued.
+
+A complaint decision needs scored department outputs or an explicit review-required disposition. An automatic assignment requires an explicit score for its department, even if the policy threshold is zero. A missing department score routes the candidate to review.
+
+Emit one summary item with nonempty original evidence for each candidate whose extraction evidence is valid. Omit items for candidates with unsafe extraction references. The worker keeps those candidates and their original extraction artifacts for review. Valid siblings can proceed. References establish traceability, while semantic faithfulness remains a separate evaluation.

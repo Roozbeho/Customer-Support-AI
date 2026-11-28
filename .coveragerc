@@ -1,0 +1,14 @@
+[run]
+branch = True
+parallel = True
+sigterm = True
+concurrency = thread, greenlet
+source = support_ai
+patch =
+    fork
+    _exit
+
+[paths]
+project =
+    src/support_ai
+    /app/.venv/lib/python3.12/site-packages/support_ai

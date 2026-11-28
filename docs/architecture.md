@@ -1,6 +1,6 @@
 # Architecture for Part 1
 
-**Status** Revised proposal pending explicit approval. Implementation and live verification are pending. The [original specification](part1-specification.md) governs scope. The conditionally authorized SeaweedFS substitution in [ADR 004](architecture-decisions.md#adr-004--private-s3-storage-on-seaweedfs) governs references to the original MinIO requirement.
+**Status** Revised architecture approved November 27, 2026. See the implementation progress log for gate status. The [original specification](part1-specification.md) governs scope. The conditionally authorized SeaweedFS substitution in [ADR 004](architecture-decisions.md#adr-004--private-s3-storage-on-seaweedfs) governs references to the original MinIO requirement.
 
 ## 1. Components and deployment
 

@@ -1,0 +1,13 @@
+# Running verification
+
+The locked test suite uses Python 3.12.16 and uv 0.13.10. Run `make setup` before the host tests. `make test-unit test-api test-contract` exercises local logic. The API target also collects live tests that require the isolated environment.
+
+Use `make clean-gate` from the repository root on a Docker-enabled runner. Set `COMPOSE=docker-compose` for the standalone CLI. Each run generates a fresh project, loopback port, database, realm, vhost, bucket and development credentials. It builds the image, starts empty services, migrates PostgreSQL, seeds the catalog, and runs `make health smoke-test test-resilience test-e2e`. Pass `PYTEST_ARGS=--all` for a deduplicated implementation regression after the clean smoke test. `PYTEST_ARGS=--keep-running` retains the generated services for debugging. The default cleanup brings down generated containers and networks while retaining named volumes. Evidence and isolated configuration are under `artifacts/`.
+
+The suite uses live providers for PostgreSQL, SeaweedFS, RabbitMQ, Redis and Keycloak. Celery starts real prefork workers. The test fixtures generate synthetic Persian text and playable audio and confine fault injection to the generated Compose project. There are no external customer systems involved.
+
+`make test PYTEST_ARGS='-m eNN'` selects an acceptance scenario using the test project's environment. The startup runner sets the project and authorization gates for these tests. `make test PYTEST_ARGS='-m mNN'` selects an implementation milestone. A run with skipped live tests provides local test evidence only. See the [test plan](test-plan.md) for expected scenarios and the [progress log](implementation-progress.md) for execution evidence.
+
+The four-principal burst records acceptance time, end-to-end mock processing time, first claim time, simple API liveness timing, container memory samples, duplicate effects and recoverable admission responses. These data describe the bounded development fixture on that runner.
+
+Run `make verify` for the full clean regression. It fails on skipped tests and measures line and branch coverage across host pytest and the live Python services. The launcher mounts the locked host coverage package into the isolated Linux containers for this check and collects data on shutdown. The runtime image stays unchanged. The thresholds are 85% application line coverage and 90% in each critical group for authentication, routing, workflow state, idempotency, and outbox. Inspect `coverage.json` and the terminal missing-line report for the generated project. `make coverage` measures the local pytest invocation.

@@ -1,6 +1,6 @@
 # User inputs and open decisions
 
-**Status** Reviewed input register. The revised plan awaits explicit approval. Inspect the repository and environment before asking for new information. Use configurable synthetic development defaults. Supply credentials through approved local secret mechanisms.
+**Status** Reviewed input register. The revised plan was explicitly approved on November 27, 2026. Inspect the repository and environment before asking for new information. Use configurable synthetic development defaults. Supply credentials through approved local secret mechanisms.
 
 | ID | Question / information | Needed for | Blocking Part 1? | Current development assumption / recommended action | Config or decision location |
 |---|---|---|---|---|---|
@@ -19,12 +19,12 @@
 | U13 | Primary/supporting routing rules, resolved complaints, urgency/escalation | Routing | No | Conservative illustrative mock policy only | Versioned policy |
 | U14 | Reviewers, access boundaries and correction process | Human review | No | Support managers assign open reviews. Assigned reviewers get scoped evidence, with full audio/transcript requiring a separate grant. | RBAC / review policy |
 | U15 | Confidence thresholds and cost of misrouting | Model calibration | No | Explicit uncalibrated fixture thresholds | Part 2 evaluation / policy |
-| U16 | Authorized Docker and Compose environment | Real integration, resilience and E2E verification | Yes from M2; M1 can proceed after plan approval | Local Docker socket access was denied, Docker CLI Compose plugin absent and standalone Compose 2.22.0 available. Prefer an authorized isolated Linux runner/VM. Prove Docker server and Compose availability. Keep all mandatory live gates unverified until run. | [Revised plan](implementation-plan.md#1-outcome-boundaries-and-approval) |
+| U16 | Authorized Docker and Compose environment | Real integration, resilience and E2E verification | Yes from M2; M1 can proceed after plan approval | Existing Docker group membership is available via `sg docker -c ...`. Docker 29.6.0 and standalone Compose 2.22.0 were observed. Live Compose qualification uses a separate test project. Keep all mandatory live gates unverified until run. | [Revised plan](implementation-plan.md#1-outcome-boundaries-and-approval) |
 | U17 | Labeled calls and evaluation dataset authorization | AI evaluation | No | Synthetic fixtures only in Part 1 | Part 2 evaluation |
 | U18 | Reprocessing versus existing issue dedup/merge business policy | Ticket lifecycle | No | One ticket per stable call issue, with reprocessed candidates reviewed and linked explicitly. A support manager can record a distinct issue with a reason. Real semantic equivalence and merge policy remain open. | Routing/reprocessing ADR |
 | U19 | Data sharing: department evidence vs full recordings, sensitive info masking | Authorization | No | Default least privilege; deny full-call access to ordinary department users | RBAC / privacy policy |
 | U20 | S3-compatible storage replacement and qualification | M2 storage and downstream gates | Live gate required. No further provider decision unless it fails. | The user conditionally authorized SeaweedFS in place of MinIO and ruled out the unmaintained Community pin and proprietary licensing. Qualify SeaweedFS 4.55 with the complete live suite. If the gate remains unmet, evaluate Garage then Ceph RGW before requesting a replacement decision. | [Storage ADR](architecture-decisions.md#adr-004--private-s3-storage-on-seaweedfs) |
-| U21 | Explicit approval of the saved revised Part 1 plan | Application implementation | Yes before M1 | Documentation persistence is authorized. The revised implementation plan still requires separate approval. | [Revised plan](implementation-plan.md) |
+| U21 | Explicit approval of the saved revised Part 1 plan | Application implementation | Yes before M1 | Resolved. The user explicitly authorized implementation of revision `32a8266` on November 27, 2026. | [Revised plan](implementation-plan.md) |
 | U22 | Remote repository and CI runner access | Observing remote CI | No for local work. Required for remote CI evidence. | Deliver a pinned workflow and run equivalent gates on the authorized Docker runner. Record remote execution as unobserved until available. | M14 and final verification |
 
 ## Additional questions template

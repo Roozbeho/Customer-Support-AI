@@ -1,0 +1,59 @@
+access_log off;
+limit_req_zone $binary_remote_addr zone=edge:10m rate=15r/s;
+server {
+    listen 8080;
+    server_tokens off;
+    limit_req zone=edge burst=40 nodelay;
+    limit_req_status 429;
+    client_max_body_size 33m;
+    client_header_timeout 10s;
+    client_body_timeout 15s;
+    add_header X-Content-Type-Options nosniff always;
+    proxy_hide_header X-Content-Type-Options;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    set $api_backend http://api:8000;
+    set $idp_backend http://keycloak:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Request-ID $request_id;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header Forwarded "";
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+
+    error_page 413 = @too_large;
+    error_page 429 = @rate_limited;
+    error_page 502 504 = @upstream_unavailable;
+    location @rate_limited {
+        default_type application/json;
+        add_header X-Request-ID $request_id always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Retry-After 1 always;
+        return 429 '{"error":{"code":"rate_limited","message":"Request rate exceeds the limit.","request_id":"$request_id","details":{}}}';
+    }
+    location @upstream_unavailable {
+        default_type application/json;
+        add_header X-Request-ID $request_id always;
+        add_header X-Content-Type-Options nosniff always;
+        return 503 '{"error":{"code":"temporarily_unavailable","message":"Service is temporarily unavailable.","request_id":"$request_id","details":{}}}';
+    }
+    location @too_large {
+        default_type application/json;
+        add_header X-Request-ID $request_id always;
+        add_header X-Content-Type-Options nosniff always;
+        return 413 '{"error":{"code":"payload_too_large","message":"Request body exceeds the limit.","request_id":"$request_id","details":{}}}';
+    }
+    location ~ ^/(api/v1/|health/(live|ready)$|openapi\.json$|docs(/oauth2-redirect)?$|redoc$) {
+        proxy_request_buffering off;
+        proxy_pass $api_backend;
+    }
+    location ~ ^/realms/${SUPPORT_REALM}/(\.well-known/openid-configuration$|protocol/openid-connect/|login-actions/) {
+        proxy_pass $idp_backend;
+    }
+    location ^~ /resources/ {
+        proxy_pass $idp_backend;
+    }
+    location / { return 404; }
+}

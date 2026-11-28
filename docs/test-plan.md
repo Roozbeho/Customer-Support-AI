@@ -1,6 +1,6 @@
 # Part 1 test plan — mandatory verification requirements
 
-**Status** Revised test specification pending plan approval. No tests have been executed. Gate execution and observed evidence belong in [implementation progress](implementation-progress.md) and the [final verification report](final-verification-report.md).
+**Status** Revised test specification approved November 27, 2026. Gate execution and observed evidence belong in [implementation progress](implementation-progress.md) and the [final verification report](final-verification-report.md).
 
 ## 1. Test infrastructure and quality gates
 
@@ -83,3 +83,23 @@ Implement commands `make test`, `test-unit`, `test-integration`, `test-api`, `te
 Record exact commands, exit codes, test counts, coverage, skips and reason, relevant logs, environment/config version, limitations in `implementation-progress.md` and final report. Every reproduced bug should get regression coverage where practical. Distinguish implemented vs tested vs unverified. Performance results must clearly identify mock workloads and hardware; no inference-capacity claim. Final acceptance requires all applicable mandatory gates, not merely green unit tests.
 
 Check the complete [original specification](part1-specification.md) alongside [milestone results](implementation-plan.md#4-milestones-and-acceptance-gates). Record evidence for §§4.1–4.2 at M1/M2, §§4.3–4.4 at M3/M5, §4.5 at M2/M6/M7, §§4.6–4.7 at M4–M12, §4.8 at M7/M8/M10, §§4.9–4.10 at M9–M11, §4.11 at M12 and §4.12 and the definition of done at M13/M14. Cross-reference every review finding with its test and result, including negative authorization and recovery evidence.
+
+## Executable acceptance cases
+
+The isolated launcher in [testing](testing.md) supplies project-scoped values to the following targets. Acceptance checks persisted effects through real services.
+
+| Scenarios | Tests |
+|---|---|
+| E01, E05, E06, E08, E09, E14, E15 | `tests/integration/test_end_to_end.py` covers original SHA-256, four independently authorized uploads, broker loss, after-confirm crash and redelivery, post-restart storage recovery, durable restart, and the clean stack smoke. |
+| E02–E04, E10, E11 | `tests/integration/test_ticketing.py` covers distinct and supporting assignments, no complaint, scoped review and approval, unsafe evidence, and role-based access to evidence and ticket history. |
+| E05, E08, E09 | `tests/integration/test_registration.py` covers concurrent equivalent idempotency, after-confirm outbox recovery and rollback caused by a database fault after the object write. |
+| E07 | `tests/integration/test_worker.py` kills the original prefork child, checks lease recovery and rejects a late stale write. |
+| E10, E12, E13 | `tests/integration/test_pipeline.py` covers terminal provider failure, both overlapping completion orders, the summary dependency, and retry while retaining the successful ASR artifact. |
+
+## Independent review regression cases
+
+| Finding | Automated evidence |
+|---|---|
+| CR-01 | The provider contract rejects an unscored complaint unless it explicitly requires review. Live worker tests use zero and 0.8 policy thresholds. Empty scores fail classification, and a missing matching department score leaves an open review with no ticket. |
+| CR-02 | The contract rejects summary text without evidence and references outside the original transcript. A live mixed extraction preserves a grounded summary and routes its valid sibling, while the unsafe candidate has no stored summary or review evidence. |
+| CR-03 | The transcript contract rejects contradictory text and preserves Unicode source coordinates. The live ASR regression checks the permanent failure, no transcript row, and no classification or extraction dispatch. |

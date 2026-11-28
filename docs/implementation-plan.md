@@ -1,6 +1,6 @@
 # Part 1 revised implementation plan
 
-**Status** Pending explicit approval. Documentation only. No implementation milestone has started.
+**Status** Approved by the user on November 27, 2026. Approved baseline: `32a8266af134ecfd1a08183842106a134626ff1d`. See the progress log for gate status.
 
 **Basis** [Original requirements](part1-specification.md) · [Independent architecture review](architecture-review.md) · [Historical proposal](planning-output.md)
 
@@ -10,7 +10,7 @@ Deliver an executable, tested CPU-only backend for Persian support call ingestio
 
 The user conditionally authorized replacing the specification's MinIO-specific requirement with **SeaweedFS 4.55**, subject to functional, security, durability and integration gates. The [review](architecture-review.md#storage-decision-and-evidence) records the reason and evidence. The original specification remains the requirements baseline and its MinIO references apply to SeaweedFS through this documented deviation. All storage operations, security, consistency and live test requirements still apply. Use authenticated byte-range streaming for application playback, an access option in the original specification. Exercise presigning against the real backend. The replacement cannot pass M2 on static evidence alone. If the pinned configuration fails a mandatory requirement and cannot be corrected, run the same qualification suite against Garage, then Ceph RGW. Bring the findings and any replacement back for approval.
 
-Implementation needs separate explicit approval of this revision. U08/U16 track the authorized Docker environment required from M2 onwards. `docker info` returned socket permission denied at review time, `docker compose` was unavailable and standalone `docker-compose` 2.22.0 was present. Use an authorized dedicated Linux runner or VM with a functioning Docker server and an explicit Compose command. After approval, independent bootstrap and pure tests may proceed while infrastructure access is pending. The CI workflow is mandatory. Record remote execution separately and leave it unobserved until a remote and runner exist. Use configurable development defaults for the non-blocking [business and production inputs](user-inputs-required.md).
+The user explicitly approved implementation of this revision. U08/U16 track the authorized Docker environment required from M2 onwards. `docker info` returned socket permission denied at review time, `docker compose` was unavailable and standalone `docker-compose` 2.22.0 was present. Use an authorized dedicated Linux runner or VM with a functioning Docker server and an explicit Compose command. After approval, independent bootstrap and pure tests may proceed while infrastructure access is pending. The CI workflow is mandatory. Record remote execution separately and leave it unobserved until a remote and runner exist. Use configurable development defaults for the non-blocking [business and production inputs](user-inputs-required.md).
 
 ## 2. Toolchain and deployment baseline
 
