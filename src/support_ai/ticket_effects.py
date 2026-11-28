@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID, uuid5
 
 from pydantic import BaseModel
@@ -37,6 +37,7 @@ class Proposal(BaseModel):
     valid_evidence: bool
     review_reason: str | None
     priority: int
+    resolution: Literal["resolved", "unresolved", "unknown"] | None = None
 
 
 class Route(BaseModel):
@@ -92,6 +93,7 @@ def write_revision(
     summary: str | None,
     evidence_verified: bool,
     provenance: dict[str, Any],
+    resolution: Literal["resolved", "unresolved", "unknown"] | None = None,
 ) -> UUID:
     identifier = db.execute(
         insert(complaint_revisions)
@@ -101,7 +103,7 @@ def write_revision(
             revision=revision,
             title=candidate.title,
             requested_action=candidate.requested_action,
-            resolution="resolved" if candidate.resolved else "unresolved",
+            resolution=resolution or ("resolved" if candidate.resolved else "unresolved"),
             approved=approved,
             actor_id=actor,
             summary=summary,
@@ -208,6 +210,10 @@ def apply_route(
     now: datetime,
 ) -> None:
     route = Route.model_validate(result)
+    real_provider = (
+        db.scalar(select(processing_jobs.c.pipeline_version).where(processing_jobs.c.id == job))
+        == "real-v1"
+    )
     codes = tuple(
         sorted(
             {
@@ -235,6 +241,8 @@ def apply_route(
             or any(code not in eligible for code in proposal.supporting)
         ):
             reason = "inactive_department"
+        if reason is None and real_provider:
+            reason = "real_requires_review"
         issue = None
         if reason is None:
             coordinates = sorted(
@@ -266,6 +274,7 @@ def apply_route(
             approved=issue is not None,
             actor=None,
             summary=summaries.get(candidate.extraction_id),
+            resolution=proposal.resolution,
             evidence_verified=bool(evidence),
             provenance=provenance,
         )

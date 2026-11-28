@@ -47,6 +47,7 @@ class Complaint(Entity):
     issue_id: UUID | None
     resolution: str
     approved: bool
+    summary: str | None
 
 
 class Ticket(Entity):
@@ -111,6 +112,7 @@ def complaint_query(principal: Principal) -> Select[Any]:
         complaint_revisions.c.id.label("revision_id"),
         complaint_revisions.c.resolution,
         complaint_revisions.c.approved,
+        complaint_revisions.c.summary,
     ).join(complaint_revisions, complaint_revisions.c.id == latest)
     if not principal.roles.isdisjoint(MANAGERS):
         return query

@@ -348,6 +348,7 @@ async def _finish(
             policy_id=reserved.policy,
             correlation_id=request.state.request_id,
             now=now,
+            mock=request.app.state.settings.mock_providers,
         )
         response = Registration(call_id=attempt.call_id, job_id=job)
         await session.execute(

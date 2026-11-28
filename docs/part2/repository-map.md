@@ -13,7 +13,14 @@ Root: `/home/roozbeh/programming/DL/customer-support-ai`. Baseline: `5a3a0513601
 | Verification | `compose.yaml`, `Makefile`, `scripts/isolated_gate.py`, `scripts/coverage_gate.py`, `.github/workflows/verify.yml` | `tests/integration/conftest.py::infra`, independent synthetic database/bucket/realm/vhost, E01–E15, smoke-first launcher, `tests/conftest.py` no-skip hook and coverage gate |
 | Schema baseline | `migrations/versions/0004_ticketing.py` is the current head. JSONB bindings and artifacts support planned provenance and results. The app role has SELECT/INSERT only on artifacts and predictions under `0003_workflow.py`. Preserve strict body parsing in `pipeline.py::_model_body`. | Existing database and previous-artifact compatibility cases |
 
-The text worker uses the internal-only `data` network. The `Dockerfile` switches to non-root UID 10001. The project-scoped host socket, restricted outbound proxy and new launcher modes are planned.
+The base text worker uses the internal-only `data` network. The `Dockerfile` uses non-root UID 10001. The Part 2 overlays are `compose.local-ml.yaml` for the worker-only Unix socket and `compose.gapgpt-live.yaml` for the opt-in text-worker secret and fixed CONNECT proxy.
+
+| Part 2 responsibility | Implementation | Focused evidence |
+|---|---|---|
+| Verified local assets, process ownership and transport | `src/support_ai/local_ml/{assets,isolation,ownership,wire,supervisor,child}.py`, `scripts/local_ml_runner.sh` | `tests/unit/test_part2_runtime.py`, non-root container socket check |
+| Taraneh and native Mizan | `src/support_ai/local_ml/{asr,asr_contract,audio_worker,mizan,mizan_contract}.py`, `scripts/part2_gpu_smoke.py` | Audio and Mizan unit suites, measured sequential GPU evidence |
+| GapGPT transport and paid state | `src/support_ai/{gapgpt,gapgpt_state}.py`, `deploy/gapgpt_proxy.py` | GapGPT offline/TLS suite, live PostgreSQL reservation and stale-owner check |
+| Versioned orchestration and real acceptance | `src/support_ai/real_pipeline.py`, existing run/workflow/worker/ticket modules, `scripts/isolated_gate.py` | `tests/integration/test_part2_durable.py`, opt-in `tests/integration/live_ai_check.py` |
 
 ## Observed environment
 

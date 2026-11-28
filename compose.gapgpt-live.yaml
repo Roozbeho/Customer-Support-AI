@@ -1,0 +1,38 @@
+# Explicit synthetic-only live verification. Combine with compose.local-ml.yaml.
+services:
+  gapgpt-proxy:
+    image: ${SUPPORT_LIBRARY_REGISTRY:-docker.io/library}/python:3.12.16-slim-trixie@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+    profiles: [pipeline]
+    command: ["python", "-I", "/app/gapgpt_proxy.py"]
+    read_only: true
+    user: "10001:10001"
+    networks: [gapgpt_internal, gapgpt_outbound]
+    volumes:
+      - ./deploy/gapgpt_proxy.py:/app/gapgpt_proxy.py:ro
+  worker-text:
+    networks: [data, gapgpt_internal]
+    depends_on:
+      gapgpt-proxy: {condition: service_started}
+    environment:
+      SUPPORT_AI_GAPGPT_PROXY: http://gapgpt-proxy:8080
+      SUPPORT_AI_GAPGPT_LIVE_ENABLED: "true"
+      SUPPORT_AI_GAPGPT_FIXTURE_SHA256: ${SUPPORT_GAPGPT_FIXTURE_SHA256:?Set the approved synthetic fixture digest}
+      SUPPORT_AI_GAPGPT_API_KEY_FILE: /run/secrets/gapgpt-key
+      SUPPORT_AI_GAPGPT_LEDGER: /run/support-gapgpt-ledger
+    secrets:
+      - gapgpt-key
+    volumes:
+      - type: bind
+        source: ${SUPPORT_GAPGPT_LEDGER_FILE:?Set the path to the persistent synthetic ledger}
+        target: /run/support-gapgpt-ledger
+        bind:
+          create_host_path: false
+
+networks:
+  gapgpt_internal:
+    internal: true
+  gapgpt_outbound: {}
+
+secrets:
+  gapgpt-key:
+    file: ${SUPPORT_GAPGPT_KEY_FILE:?Set the path to the replacement key file}

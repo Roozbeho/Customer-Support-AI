@@ -23,7 +23,7 @@ response = client.chat.completions.create(
     model="qwen3.6-35b-a3b",
     messages=[
         {"role": "system", "content": "Extract complaints and evidence as JSON."},
-        {"role": "user", "content": "[{\"id\":\"s1\",\"text\":\"سفارشم هنوز نرسیده.\"}]"},
+        {"role": "user", "content": '[{"id":"s1","text":"سفارشم هنوز نرسیده."}]'},
     ],
     max_tokens=700,
 )
@@ -69,6 +69,10 @@ Example application-level output (adapt to existing contracts; assign stable int
 Use strict Pydantic schema, bounded lengths/counts, allowed status enum, unique validated segment IDs from current transcript, no department fields. Validate JSON strictly, no unsafe eval. Verify evidence references and local text consistency; valid IDs alone do not prove semantic grounding, so uncertain/missing/conflicting support must lead to review. Retain exact source text, not only paraphrases. Do not blindly auto-route an LLM-produced complaint. Use one API call for both extraction and summarization; if existing providers are distinct, save a shared validated artifact and project extraction/summary outputs without another call. Idempotent reuse for identical run/input/prompt/model; after crash before response persistence exact-once billing is not guaranteed. Do not use a global cross-customer cache.
 
 ## Costs and error policy
+
+For the final authorized synthetic request, use `max_tokens=8192`, a 128 KiB response limit and a 55-second overall request limit. The first 900-token request returned HTTP 200 and failed the completion check. Its raw response and precise finish reason were not retained. Qwen documents thinking by default and serving-dependent controls. The GapGPT public quickstart did not establish support for those controls for this model, so the request sends only `model`, `messages` and `max_tokens`. This budget provides headroom for reasoning and a short grounded extraction without assuming truncation caused attempt 1. [Qwen model card](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) [GapGPT quickstart](https://gapgpt.ir/platform-v2/docs/quickstart)
+
+The attempt ledger captures sanitized HTTP status, known finish reason, available input/output/reasoning token counts, final-content and reasoning presence flags, latency, and failure phase. JSON syntax failures can record an offset. Schema failures can record Pydantic error types. Headers, content, reasoning text, arbitrary provider finish strings and validation input values stay out of diagnostics.
 Configurable values: `GAPGPT_BASE_URL=https://api.gapgpt.ir/v1`, `GAPGPT_MODEL=qwen3.6-35b-a3b`, `GAPGPT_API_KEY`, timeout, max output tokens (start ~700–1000 for small smoke; adjust operational output cap based on complaint count), max input/chunks/requests per call, concurrency, external processing approval flag. Keep prompts compact; avoid repeated full transcript calls. For unusually long transcripts chunk by original segments with IDs, bound call count and output size, preserve coverage; if cap reached flag incomplete/review, never silently discard. Record provider usage/token counts if returned, model ID, sanitized request ID, latency and outcome. Do not fabricate pricing or token usage. Do not log raw transcript, full API response, headers or key.
 
 Map 401/403/invalid key/model to configuration/permanent error, 400/schema unsupported to actionable error, 429/temporary 5xx/timeout to bounded retry through existing single retry owner (respect Retry-After when appropriate), invalid JSON/truncated/invalid references to review or bounded retry as policy. No retries for authentication failure. No silent fallback to other model. Do not call service in health probes or unit tests. Ensure timeouts do not bypass outbox/worker idempotency.

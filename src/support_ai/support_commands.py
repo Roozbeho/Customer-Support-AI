@@ -438,6 +438,7 @@ def _new_run(
     now: datetime,
     correlation: str,
     cap: int,
+    mock: bool,
 ) -> ReprocessResult:
     if row["state"] in (*ACTIVE, "NEEDS_REVIEW"):
         raise ApiError(409, "active_run", "The call already has an active run.")
@@ -474,6 +475,7 @@ def _new_run(
         now=now,
         run_number=row["run_number"] + 1,
         parent_job_id=row["id"],
+        mock=mock,
     )
     return ReprocessResult(call_id=row["call_id"], job_id=job, parent_job_id=row["id"])
 
@@ -502,6 +504,7 @@ async def reprocess(
             now,
             request.state.request_id,
             request.app.state.settings.pending_work_cap,
+            request.app.state.settings.mock_providers,
         ),
     )
     response.headers["Location"] = f"/api/v1/jobs/{result.job_id}"

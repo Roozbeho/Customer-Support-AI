@@ -32,7 +32,9 @@ quantization_config = BitsAndBytesConfig(
 torch.cuda.empty_cache()
 torch.cuda.reset_peak_memory_stats()
 model, processor = load_release_model(
-    str(path), device="cuda", dtype=dtype,
+    str(path),
+    device="cuda",
+    dtype=dtype,
     quantization_config=quantization_config,
     low_cpu_mem_usage=True,
 )
@@ -60,15 +62,15 @@ state = {
 questions = {
     "contains_complaint": {
         "type": "noul",
-        "instructions": "آیا در متن یک مشکل واقعی و نیازمند پیگیری مطرح شده است؟"
+        "instructions": "آیا در متن یک مشکل واقعی و نیازمند پیگیری مطرح شده است؟",
     },
     **{
         f"related_to_{code}": {
             "type": "noul",
-            "instructions": f"آیا بر اساس مسئولیت تعریف‌شده، این واحد باید به مشکل رسیدگی کند؟ {description}"
+            "instructions": f"آیا بر اساس مسئولیت تعریف‌شده، این واحد باید به مشکل رسیدگی کند؟ {description}",
         }
         for code, description in active_departments.items()
-    }
+    },
 }
 request = {"model": "mizan", "state": state, "questions": questions}
 with torch.inference_mode():

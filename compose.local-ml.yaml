@@ -1,0 +1,23 @@
+# Opt in with -f compose.yaml -f compose.local-ml.yaml.
+x-local-ml-worker: &local-ml-worker
+  stop_grace_period: 185s
+  group_add:
+    - "${SUPPORT_ML_WORKER_GID:?Set SUPPORT_ML_WORKER_GID to the runner socket group}"
+  volumes:
+    - type: bind
+      source: ${SUPPORT_ML_SOCKET_DIR:?Set SUPPORT_ML_SOCKET_DIR to the project socket directory}
+      target: /run/support-ml
+      read_only: true
+      bind:
+        create_host_path: false
+  environment:
+    SUPPORT_AI_ML_SOCKET: /run/support-ml/runner.sock
+    SUPPORT_AI_MOCK_PROVIDERS: "false"
+
+services:
+  api:
+    environment:
+      SUPPORT_AI_MOCK_PROVIDERS: "false"
+  worker-audio: *local-ml-worker
+  worker-text: *local-ml-worker
+  worker-routing: *local-ml-worker

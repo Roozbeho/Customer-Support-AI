@@ -19,4 +19,4 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/uv-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/uv-bin/uv" python install 3.12.16
       - name: Run locked quality and live verification
-        run: make setup verify
+        run: make setup verify VERIFY_ARGS=--allow-infrastructure-acquisition

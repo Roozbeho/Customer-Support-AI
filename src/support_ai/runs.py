@@ -7,7 +7,19 @@ from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from support_ai.events import StageEvent
+from support_ai.gapgpt import MODEL, PROMPT_VERSION
+from support_ai.local_ml.assets import MIZAN_REVISION, TARANEH_REVISION
 from support_ai.persistence.schema_v1 import processing_jobs, processing_stages
+
+REAL = "real-v1"
+MOCK = "mock-v1"
+REAL_BINDINGS = {
+    "asr": f"taraneh-whisper-v2:{TARANEH_REVISION}",
+    "decision": f"mizan-native-nf4-v2:{MIZAN_REVISION}",
+    "extraction": f"gapgpt:{MODEL}:{PROMPT_VERSION}",
+    "summary": f"gapgpt:{MODEL}:{PROMPT_VERSION}",
+    "profile": "part2-reviewed-v2",
+}
 
 
 def start_run(
@@ -21,6 +33,7 @@ def start_run(
     now: datetime,
     run_number: int = 1,
     parent_job_id: UUID | None = None,
+    mock: bool = True,
 ) -> UUID:
     job, stage = uuid4(), uuid4()
     session.execute(
@@ -32,13 +45,12 @@ def start_run(
             run_number=run_number,
             parent_job_id=parent_job_id,
             state="QUEUED",
-            pipeline_version="mock-v1",
-            provider_bindings={
-                "asr": "mock-v1",
-                "decision": "mock-v1",
-                "extraction": "mock-v1",
-                "summary": "mock-v1",
-            },
+            pipeline_version=MOCK if mock else REAL,
+            provider_bindings=(
+                dict.fromkeys(("asr", "decision", "extraction", "summary"), MOCK)
+                if mock
+                else REAL_BINDINGS
+            ),
             audio_sha256=audio_sha256,
             correlation_id=correlation_id,
         )

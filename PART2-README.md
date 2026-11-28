@@ -1,6 +1,6 @@
-# Customer Support AI — Part 2 instruction pack
+# Customer Support AI — Part 2
 
-This pack contains English Codex instructions, not implemented software. Extract into the **existing Part 1 repository root**, not a new project. It uses separate `docs/part2/`, `prompts/part2/`, `PART2-README.md` and `AGENTS-PART2-ADDENDUM.md` paths so that the existing Part 1 README, AGENTS.md and documentation are preserved. If these Part 2 paths already exist, review/merge rather than blindly overwrite. Commit or otherwise snapshot Part 1 before new implementation; preserve unrelated user work. Do not include secrets in Git.
+This repository contains the Part 2 implementation and its historical instruction pack. Extract into the **existing Part 1 repository root**, not a new project. It uses separate `docs/part2/`, `prompts/part2/`, `PART2-README.md` and `AGENTS-PART2-ADDENDUM.md` paths so that the existing Part 1 README, AGENTS.md and documentation are preserved. If these Part 2 paths already exist, review/merge rather than blindly overwrite. Commit or otherwise snapshot Part 1 before new implementation; preserve unrelated user work. Do not include secrets in Git.
 
 ## Version 2: mandatory execution efficiency
 
@@ -30,18 +30,20 @@ All 16 previous instruction files have been revised and a seventeenth file, `doc
 
 6. Fix and verify: `Follow prompts/part2/06-fix-final-verification.md. Resolve findings, run focused retests then the full applicable final regression and quality gates, verify real inference evidence, and complete the Part 2 report.`
 
-## API secret setup
+## Verification and secret setup
 
-Rotate the previously shared API key. Use your existing ignored local secret file or approved secret manager. On Linux/bash, a session-only option without echoing or putting key in shell history is:
+Use the isolated non-paid acceptance gate with the existing CPU image and build caches:
 
 ```bash
-read -r -s -p 'GapGPT API key: ' GAPGPT_API_KEY; printf '\n'
-export GAPGPT_API_KEY
-export GAPGPT_BASE_URL=https://api.gapgpt.ir/v1
-export GAPGPT_MODEL=qwen3.6-35b-a3b
+SUPPORT_LIBRARY_REGISTRY=public.ecr.aws/docker/library \
+SUPPORT_KEYCLOAK_IMAGE=support-m02-keycloak:26.8.2-75b5c435a83b \
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 UV_OFFLINE=1 UV_NO_SYNC=1 \
+make verify COMPOSE=docker-compose
 ```
 
-The worker/model service must actually inherit this environment (an existing VS Code/Codex process may not inherit a variable set in another terminal; Compose containers need explicit secret/env mapping). Prefer the project's approved ignored secret mechanism for services. Never print the key, commit it, place it in prompts or pass it as a CLI argument. No live API test has been performed by preparing this pack. Actual model availability is tested by Codex in the user environment within budget.
+The launcher checks the local images and pinned apt build layer before it builds. A cold-cache checkpoint requires the approved acquisition procedure. The non-paid gate starts no GapGPT proxy and receives no GapGPT key.
+
+The host runtime, separately approved synthetic fixture, opt-in launcher and worker-only key-file mount are documented in the [runtime guide](docs/part2/local-ml-runtime.md). All three authorized requests are spent. The reviewed synthetic end-to-end test passed. Operational customer export stays withheld. The [final verification report](docs/part2/final-verification-report.md) and [progress ledger](docs/part2/08-progress-and-handoff.md) record the accepted synthetic result and remaining operational limits.
 
 ## File guide
 
@@ -49,12 +51,10 @@ The worker/model service must actually inherit this environment (an existing VS 
 
 ## Documentation references
 
-- GapGPT quickstart: https://gapgpt.ir/platform-v2/docs/quickstart — OpenAI-compatible endpoint and chat completion example verified on 2026-11-28. Exact Qwen model ID provided by user; real access not verified.
-- Mizan: https://huggingface.co/Nimruz/Mizan-v3-3B — official typed decision API and release loader; 4-bit kwargs must be confirmed against pinned release. Plain Transformers score calibration limitation documented.
-- Taraneh: https://github.com/areffarhadi/persian-asr — author repository confirms Whisper-large-v3 derivative and HF identity. Direct model-card access unavailable during preparation, inspect pinned card/config during planning. https://huggingface.co/areffarhadi/Taraneh-WLarge
+- GapGPT quickstart: https://gapgpt.ir/platform-v2/docs/quickstart — OpenAI-compatible endpoint and chat completion example verified on 2026-11-28. The reviewed synthetic end-to-end run passed with the requested Qwen alias.
+- Mizan: https://huggingface.co/Nimruz/Mizan-v3-3B — Official typed decision API and release loader. The pinned release ran on CUDA with actual INT4 NF4 modules and native decisions. Production score calibration remains open.
+- Taraneh: https://github.com/areffarhadi/persian-asr — The author repository identifies the Whisper-large-v3 derivative and the pinned weights used for the actual CUDA FP16 run. https://huggingface.co/areffarhadi/Taraneh-WLarge
 - PyTorch installation: https://pytorch.org/get-started/locally/ — select actual compatible wheel only after environment inspection.
-
-No actual repository, GPU or paid account was available to verify during preparation; Codex must run the mandatory checks on the user machine. The download cap and paid API budget are intentional user constraints. No absolute bug-free guarantee.
 
 ## Resuming an interrupted session (not necessarily a download)
 Send: `Read AGENTS.md, the Part 2 addendum, docs/part2/09-execution-efficiency-policy.md, the approved Part 2 plan and docs/part2/08-progress-and-handoff.md. Inspect current changes and verify the last checkpoint. Resume the next unverified milestone with focused reads and tests; do not repeat completed work without evidence of invalidation. Preserve mandatory final regression and real model acceptance.`

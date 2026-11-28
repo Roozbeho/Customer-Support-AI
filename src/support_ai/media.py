@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import re
 import subprocess
 from collections.abc import AsyncIterator
@@ -234,6 +235,91 @@ class AudioMedia:
     channels: int
 
 
+PCM_RATE = 16_000
+PCM_SAMPLE_BYTES = 4
+_FFMPEG_INPUT = (
+    "-hide_banner",
+    "-v",
+    "error",
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "wav,mp3,ogg,flac,mov",
+    "-max_streams",
+    "2",
+    "-probesize",
+    "2097152",
+    "-analyzeduration",
+    "2000000",
+)
+_MEDIA_LIMITS = ("prlimit", "--as=1073741824", "--cpu=30")
+
+
+def _media_env() -> dict[str, str]:
+    # Some host FFmpeg builds initialize OpenBLAS within the address-space cap.
+    return os.environ | {"OPENBLAS_NUM_THREADS": "1"}
+
+
+def decode_pcm(source: BinaryIO, target: BinaryIO, duration_ms: int, timeout: float) -> int:
+    """Decode verified source bytes to bounded 16 kHz mono little-endian float PCM."""
+    if not 0 < duration_ms <= 900_000:
+        raise ValueError("audio duration outside supported range")
+    # Compressed formats can include encoder padding or a rounded duration.
+    tolerance_ms = 250
+    max_samples = (duration_ms + tolerance_ms) * PCM_RATE // 1000
+    fd = source.fileno()
+    source.seek(0)
+    target.seek(0)
+    target.truncate()
+    try:
+        subprocess.run(
+            [
+                *_MEDIA_LIMITS,
+                f"--fsize={max_samples * PCM_SAMPLE_BYTES}",
+                "--",
+                "ffmpeg",
+                *_FFMPEG_INPUT,
+                "-nostdin",
+                "-xerror",
+                "-threads",
+                "1",
+                "-i",
+                f"/proc/self/fd/{fd}",
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-sn",
+                "-dn",
+                "-ac",
+                "1",
+                "-ar",
+                str(PCM_RATE),
+                "-c:a",
+                "pcm_f32le",
+                "-f",
+                "f32le",
+                "pipe:1",
+            ],
+            check=True,
+            stdout=target,
+            stderr=subprocess.DEVNULL,
+            timeout=min(30, timeout),
+            pass_fds=(fd,),
+            env=_media_env(),
+        )
+    except subprocess.CalledProcessError:
+        raise ValueError("could not decode bounded audio") from None
+    size = target.seek(0, 2)
+    samples = size // PCM_SAMPLE_BYTES
+    elapsed_ms = samples * 1000 / PCM_RATE
+    if not 0 < samples <= max_samples or size % PCM_SAMPLE_BYTES:
+        raise ValueError("invalid decoded audio size")
+    if abs(elapsed_ms - duration_ms) > tolerance_ms:
+        raise ValueError("decoded audio disagrees with registered duration")
+    target.seek(0)
+    return samples
+
+
 def inspect_audio(
     stream: BinaryIO, filename: str, supplied_mime: str, max_seconds: int
 ) -> AudioMedia:
@@ -245,33 +331,13 @@ def inspect_audio(
     fd = stream.fileno()
     stream.seek(0)
     path = f"/proc/self/fd/{fd}"
-    common = [
-        "-hide_banner",
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file",
-        "-format_whitelist",
-        "wav,mp3,ogg,flac,mov",
-        "-max_streams",
-        "2",
-        "-probesize",
-        "2097152",
-        "-analyzeduration",
-        "2000000",
-    ]
-    sandbox = [
-        "prlimit",
-        "--as=1073741824",
-        "--cpu=30",
-        "--",
-    ]
+    sandbox = (*_MEDIA_LIMITS, "--")
     try:
         probe = subprocess.run(
             [
                 *sandbox,
                 "ffprobe",
-                *common,
+                *_FFMPEG_INPUT,
                 "-show_entries",
                 "stream=codec_name,codec_type,sample_rate,channels:format=format_name,duration",
                 "-of",
@@ -282,6 +348,7 @@ def inspect_audio(
             capture_output=True,
             timeout=8,
             pass_fds=(fd,),
+            env=_media_env(),
         )
         if len(probe.stdout) > 65536:
             raise _bad_media()
@@ -308,7 +375,7 @@ def inspect_audio(
             [
                 *sandbox,
                 "ffmpeg",
-                *common,
+                *_FFMPEG_INPUT,
                 "-nostdin",
                 "-xerror",
                 "-threads",
@@ -326,6 +393,7 @@ def inspect_audio(
             stderr=subprocess.DEVNULL,
             timeout=30,
             pass_fds=(fd,),
+            env=_media_env(),
         )
     except (subprocess.SubprocessError, KeyError, TypeError, ValueError, InvalidOperation):
         raise _bad_media() from None

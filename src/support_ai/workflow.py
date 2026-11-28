@@ -48,10 +48,20 @@ class InvalidEvent(Exception):
 
 
 class StageError(Exception):
-    def __init__(self, code: str, *, retryable: bool) -> None:
+    def __init__(
+        self, code: str, *, retryable: bool, partial: dict[str, object] | None = None
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.retryable = retryable
+        self.partial = partial
+
+
+def _queue(name: str, pipeline_version: str) -> Queue | None:
+    if name == "classify" and pipeline_version == "real-v1":
+        # A GPU queue wait cannot consume a text worker that must dispatch extraction.
+        return "routing"
+    return QUEUE_BY_STAGE.get(name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +113,7 @@ def claim_stage(engine: Engine, event: StageEvent, queue: str) -> Lease | None:
             stage is None
             or published is None
             or published.queue != queue
-            or QUEUE_BY_STAGE.get(stage.name) != queue
+            or _queue(stage.name, job.pipeline_version) != queue
             or published.envelope != event.model_dump(mode="json")
         ):
             raise InvalidEvent()
@@ -253,7 +263,7 @@ def finish(
         if lease.name == "route":
             db.execute(select(calls.c.id).where(calls.c.id == event.call_id).with_for_update())
         job = db.execute(
-            select(processing_jobs.c.state)
+            select(processing_jobs.c.state, processing_jobs.c.pipeline_version)
             .where(
                 processing_jobs.c.id == event.job_id,
             )
@@ -277,6 +287,17 @@ def finish(
             return "stale"
         db.execute(insert(processed_events).values(event_id=event.event_id))
         if isinstance(result, StageError):
+            if result.partial is not None:
+                db.execute(
+                    insert(processing_artifacts).values(
+                        stage_id=event.stage_id,
+                        kind=f"partial_{event.generation}",
+                        contract_version="2",
+                        body=result.partial,
+                        synthetic=False,
+                        provenance={"error_code": result.code},
+                    )
+                )
             _failure(db, event.stage_id, lease.token, stage.attempt_count, now, result)
             _settle_if_failed(db, event.job_id, now)
             return "failed"
@@ -286,14 +307,15 @@ def finish(
                 id=artifact,
                 stage_id=event.stage_id,
                 kind=lease.name,
-                contract_version="1",
-                body=result,
-                synthetic=True,
+                contract_version="2" if job.pipeline_version == "real-v1" else "1",
+                body={key: value for key, value in result.items() if key != "_runtime"},
+                synthetic=job.pipeline_version != "real-v1",
                 provenance={
                     "event_id": str(event.event_id),
                     "correlation_id": event.correlation_id,
                     "provider": result.get("provenance"),
                     "execution_ms": result.get("execution_ms"),
+                    **({"runtime": result["_runtime"]} if "_runtime" in result else {}),
                 },
             )
         )
@@ -378,7 +400,13 @@ def schedule(
         created_at=now,
         causation_id=causation,
     )
-    db.execute(event.outbox(QUEUE_BY_STAGE[name]))
+    version = db.scalar(
+        select(processing_jobs.c.pipeline_version).where(processing_jobs.c.id == job_id)
+    )
+    queue = _queue(name, version or "")
+    if queue is None:
+        raise ValueError("unknown stage")
+    db.execute(event.outbox(queue))
 
 
 def reconcile_work(engine: Engine, *, limit: int = 30) -> tuple[int, int]:

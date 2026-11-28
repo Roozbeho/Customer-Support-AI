@@ -24,6 +24,7 @@ from support_ai.persistence.database import sync_engine
 from support_ai.persistence.schema_v1 import calls, processed_events
 from support_ai.persistence.storage import S3Storage, StorageError
 from support_ai.pipeline import persist, run_stage
+from support_ai.real_pipeline import Runtime
 from support_ai.settings import Settings
 from support_ai.workflow import (
     InvalidEvent,
@@ -44,8 +45,8 @@ app.conf.update(
     task_acks_late=True,
     task_acks_on_failure_or_timeout=False,
     task_reject_on_worker_lost=True,
-    task_soft_time_limit=30,
-    task_time_limit=45,
+    task_soft_time_limit=30 if config.mock_providers else 160,
+    task_time_limit=45 if config.mock_providers else 175,
     task_create_missing_queues=False,
     worker_prefetch_multiplier=1,
     worker_detect_quorum_queues=True,
@@ -67,6 +68,7 @@ app.conf.update(
 )
 _process_engine: Engine | None = None
 _process_storage: S3Storage | None = None
+_process_runtime: Runtime | None = None
 
 
 def setup_logs(**options: Any) -> None:
@@ -77,8 +79,10 @@ def setup_logs(**options: Any) -> None:
 
 
 def initialize_child(**options: Any) -> None:
-    global _process_engine, _process_storage
+    global _process_engine, _process_storage, _process_runtime
     _process_engine = sync_engine(config)
+    if not config.mock_providers:
+        _process_runtime = Runtime(config)
     path = config.s3_reader_secret_file
     if path is not None:
         _process_storage = S3Storage.from_file(
@@ -95,6 +99,8 @@ def dispose_child(**options: Any) -> None:
         _process_engine.dispose()
     if _process_storage is not None:
         _process_storage.close()
+    if _process_runtime is not None:
+        _process_runtime.close()
     log_event("worker_process_stopped")
 
 
@@ -162,13 +168,16 @@ def task(self: Any, event: object) -> None:
     if lease is None:
         return
     stopping = Event()
+    authority_lost = Event()
 
     def heartbeat() -> None:
         while not stopping.wait(10):
             try:
                 if not renew(engine, lease):
+                    authority_lost.set()
                     return
             except SQLAlchemyError:
+                authority_lost.set()
                 log_event("heartbeat_database_unavailable", level=logging.WARNING)
                 return
 
@@ -178,7 +187,14 @@ def task(self: Any, event: object) -> None:
     fault = None
     try:
         fault = _controlled_fault(engine, lease)
-        result = run_stage(engine, storage, lease, test_faults=config.test_faults)
+        result = run_stage(
+            engine,
+            storage,
+            lease,
+            test_faults=config.test_faults,
+            runtime=_process_runtime,
+            cancelled=authority_lost.is_set,
+        )
     except StorageError as error:
         result = StageError(
             f"storage_{error.code}",

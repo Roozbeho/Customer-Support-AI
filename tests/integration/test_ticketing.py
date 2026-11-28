@@ -318,6 +318,9 @@ def test_low_confidence_review_and_ticket_history(ticket_stack):
         assert review["reason_code"] == "low_confidence"
         assert _items(client, "tickets", admin, call_id=call) == []
         record = f"/api/v1/reviews/{review['id']}"
+        complaint_path = f"/api/v1/complaints/{review['complaint_id']}"
+        before = client.get(complaint_path, headers=admin)
+        assert before.status_code == 200 and before.json()["summary"]
         result = _post(
             client,
             f"{record}/approve",
@@ -325,6 +328,9 @@ def test_low_confidence_review_and_ticket_history(ticket_stack):
             {"expected_version": review["version"], "reason": "Original transcript confirms delay"},
         )
         assert result.status_code == 200, result.text
+        after = client.get(complaint_path, headers=admin)
+        assert after.status_code == 200 and after.json()["approved"]
+        assert after.json()["summary"] == before.json()["summary"]
         (ticket,) = _items(client, "tickets", admin, call_id=call)
         route = f"/api/v1/tickets/{ticket['id']}"
         rejected = _post(

@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     test_project: str | None = None
     test_faults: bool = False
+    ml_socket: str | None = None
+    gapgpt_proxy: Literal["http://gapgpt-proxy:8080"] | None = None
+    gapgpt_live_enabled: bool = False
+    gapgpt_fixture_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
+    gapgpt_api_key_file: str | None = Field(default=None, repr=False)
+    gapgpt_ledger: str | None = None
 
     database_url: SecretStr = SecretStr(
         "postgresql+psycopg://support_dev:local-dev-only@postgres/support_dev"
@@ -127,6 +133,22 @@ class Settings(BaseSettings):
         elif self.test_project is not None or self.test_faults:
             raise ValueError("Test project identity is restricted to test mode.")
 
+        if self.test_faults and not self.mock_providers:
+            raise ValueError("Fixture faults require mock providers.")
+        if self.gapgpt_live_enabled and (
+            self.environment != "test"
+            or self.mock_providers
+            or self.test_faults
+            or not all(
+                (
+                    self.gapgpt_proxy,
+                    self.gapgpt_fixture_sha256,
+                    self.gapgpt_api_key_file,
+                    self.gapgpt_ledger,
+                )
+            )
+        ):
+            raise ValueError("GapGPT live mode requires a real isolated synthetic test binding.")
         if self.environment == "production":
             if (
                 self.mock_providers
@@ -139,7 +161,6 @@ class Settings(BaseSettings):
                 or not self.s3_secret_key_file
             ):
                 raise ValueError("Unsafe production configuration.")
-            raise ValueError("Part 1 has no production processing providers.")
         return self
 
 

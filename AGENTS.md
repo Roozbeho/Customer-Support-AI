@@ -38,3 +38,14 @@ Update `docs/implementation-progress.md` after each stage, `docs/architecture-de
 ## Context handoff
 
 On resumption or context reset, read the above files, inspect `git status` and current code, check the last verified milestone, and rerun the relevant gate before continuing. Never assume a milestone was completed just because a file exists. Do not discard unrelated user changes.
+
+## Part 2 phase-specific overrides
+
+The Part 1 rules above are retained for their phase. Part 2 uses the approved plan in `docs/part2/implementation-plan.md` and the authorized prompt under `prompts/part2/`. The plan was independently reviewed and approved before implementation started. On resumption, use `docs/part2/08-progress-and-handoff.md`, the repository map and scoped reads under the mandatory `docs/part2/09-execution-efficiency-policy.md`. The Part 1 security, durability, idempotency, architecture and verification requirements still apply.
+
+- Run Taraneh-WLarge locally on CUDA first. Before CPU fallback, exhaust the approved feasible lower-precision GPU options. Run Mizan-v3-3B on CUDA with actual bitsandbytes INT4 NF4 double quantization and the native SystemOne head. Serialize GPU execution and residency across models. Omit speaker diarization and role inference.
+- Use GapGPT at `https://api.gapgpt.ir/v1` with `qwen3.6-35b-a3b`. Keep the key in the secure environment. Use synthetic data for live verification with at most two cumulative attempted requests by default and no automatic live retry. Actual call export requires company authorization and safeguards.
+- All new PyTorch, CUDA stack and model weight downloads are user-run. Before any other acquisition, estimate all missing bytes, including implicit dependencies and container layers. Stop at a documented manual checkpoint for any individual or combined acquisition over 1 GB or of unknown likely-large size. Give pinned commands and paths, wait for confirmation, then verify assets and load locally. See `docs/part2/02-runtime-and-download-policy.md`.
+- Independently classify and extract from the original transcript. Reuse one persisted, validated GapGPT response for extraction and summary. Align complaints to original evidence with Mizan as needed and send uncertain results to human review.
+- Reuse the existing tests and fixtures. Run focused tests after each changed component, widen them for correctness, security and dependency impact, and run the full applicable offline and local infrastructure regression and global quality gates at final acceptance. Verify actual GPU inference, the shared GPU switch, GapGPT and a synthetic real end-to-end run separately. Reuse still-valid evidence and avoid unnecessary model reloads.
+- Record actual evidence, blockers and the cumulative live API budget in the Part 2 handoff ledger. Ask for user involvement only for real blockers, significant changes or destructive actions. Keep private transcripts and credentials out of tests and logs.

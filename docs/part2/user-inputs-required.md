@@ -1,19 +1,19 @@
 # Part 2 user inputs and pending decisions
 
-**APPROVED — READY FOR IMPLEMENTATION**
+**FINAL SYNTHETIC VERIFICATION PASSED · OPERATIONAL DECISIONS REMAIN**
 
 | Input or decision | Status and when needed |
 |---|---|
-| Implementation start | Plan approved November 28, 2026. A separate user instruction is required to start Stage 1. |
-| Model cache capacity · cleared | The existing Hugging Face cache had 33.21 GB available on November 28, 2026, above the 16 GB allowance. No cache change or user action is needed. Stage 1 rechecks capacity before acquisition. |
-| Manual acquisition · blocks local model gates | Pending Stage 1 capacity check. User runs the pinned Taraneh and Mizan commands and confirms completion. Observed compatible torch/CUDA requires zero new bytes. Any additional torch/CUDA or weight download, or other >1 GB or unknown likely-large acquisition, requires a revised manual checkpoint. |
-| Spoken synthetic Persian fixture · blocks real ASR/E2E | User chose to provide a local recording and expected text. Supply the local path and utterance before the real gate. Target 5–15 seconds, preferably clear unresolved delivery and billing complaints. Generated PCM remains suitable for offline media tests. |
-| GapGPT key and test opt-in · blocks paid checks | Before the separate live gate, securely configure a replacement `GAPGPT_API_KEY` for the test text worker and explicitly enable the isolated synthetic run. Keep the key out of chat, docs, shell arguments and logs. Record the fixture digest. Access to the exact model remains unverified. |
+| Implementation start | User authorized implementation. Stage 1 preflight has run. |
+| Model cache capacity · cleared | Stage 1 measured 33.21 GB available at the existing Hugging Face cache on November 28, 2026, above the 16 GB allowance. |
+| Manual acquisition · cleared | User confirmed both downloads. Pinned sizes and digests passed offline verification. Installed torch/CUDA passed preflight. See the [checkpoint](08-progress-and-handoff.md#mandatory-manual-download-checkpoint). |
+| Spoken synthetic Persian fixture · supplied and verified | User supplied `/home/roozbeh/Downloads/shipping_support_v2.wav` and the expected Persian spoken text. The clip is 14.97 seconds. Taraneh detected the unresolved delivery and misheard the follow-up phrase. The separate finance request uses synthetic text. |
+| GapGPT live replay · cleared | The user authorized a third attempt for the same pinned synthetic clip. The reviewed transport and workflow passed extraction, summary and end-to-end verification. All three authorized attempts are spent. See the [attempt ledger](08-progress-and-handoff.md#live-api-budget-ledger). |
 | Real transcript export authorization · operational only | Pending organizational approval. Confirm allowed data, minimization, redaction, evidence mapping and data handling before enabling external processing of actual customer calls. Synthetic verification can proceed independently. |
 | Automatic routing calibration · operational only | Pending business policy and model calibration. Part 2 defaults real decisions to review. Retain existing ticket and review semantics and record any later approved routing policy. |
 
-If the host GPU becomes occupied, the runtime or disk changes, or the exact GapGPT model is inaccessible, record the affected gate and request the smallest user action that resolves it. Increasing the two-attempt API budget requires explicit approval.
+If the host GPU becomes occupied, the runtime or disk changes, or the exact GapGPT model is inaccessible, record the affected gate and request the smallest user action that resolves it. Any further increase to the exhausted API budget requires explicit approval.
 
 See the [implementation plan](implementation-plan.md), [decisions](architecture-decisions.md), [repository map](repository-map.md) and [checkpoint and evidence ledger](08-progress-and-handoff.md).
 
-Proxy dependency resolution, GPU fit and exact GapGPT access are technical verification items. Request user input only if a stage encounters a blocker. No current approval or architectural blocker prevents starting Stage 1 once instructed.
+The [final verification report](final-verification-report.md) records hardware fit, the preserved GapGPT evidence and the remaining checks.

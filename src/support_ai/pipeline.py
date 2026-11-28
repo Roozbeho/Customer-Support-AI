@@ -1,6 +1,6 @@
 """Independent model execution and the PostgreSQL fan-out and join."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from time import monotonic, sleep
 from typing import Any
@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, Row, exists, insert, select, update
 
+from support_ai.local_ml.asr_contract import RealTranscript
 from support_ai.persistence.schema_v1 import (
     audio_files,
     calls,
@@ -36,6 +37,8 @@ from support_ai.providers import (
     fixture_department,
     normalize_persian,
 )
+from support_ai.real_pipeline import Runtime, execute
+from support_ai.runs import REAL
 from support_ai.ticket_effects import apply_route
 from support_ai.workflow import ACTIVE, Lease, StageError, _time, schedule, validate_recording
 
@@ -51,16 +54,26 @@ _TESTING_LAGS = {
 }
 
 
-def _read_artifact(db: Connection, job: UUID, stage: str) -> dict[str, Any]:
-    body: dict[str, Any] = db.execute(
-        select(processing_artifacts.c.body)
+def _read_artifact(
+    db: Connection,
+    job: UUID,
+    stage: str,
+    *,
+    kind: str | None = None,
+    include_runtime: bool = False,
+) -> dict[str, Any]:
+    stored = db.execute(
+        select(processing_artifacts.c.body, processing_artifacts.c.provenance)
         .join(processing_stages, processing_stages.c.id == processing_artifacts.c.stage_id)
         .where(
             processing_stages.c.job_id == job,
             processing_stages.c.name == stage,
-            processing_artifacts.c.kind == stage,
+            processing_artifacts.c.kind == (kind or stage),
         )
-    ).scalar_one()
+    ).one()
+    body: dict[str, Any] = stored.body
+    if include_runtime:
+        return {**body, "_runtime": stored.provenance.get("runtime", {})}
     return body
 
 
@@ -145,6 +158,8 @@ def run_stage(
     *,
     test_faults: bool,
     registry: Providers | None = None,
+    runtime: Runtime | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> dict[str, object]:
     if lease.name == "validate_audio":
         if storage is None:
@@ -161,6 +176,11 @@ def run_stage(
                 .join(routing_policies, routing_policies.c.id == processing_jobs.c.policy_id)
                 .where(processing_jobs.c.id == lease.event.job_id)
             ).one()
+        if info.pipeline_version == REAL:
+            if runtime is None:
+                raise StageError("real_runtime_unavailable", retryable=True)
+            return execute(engine, storage, lease, info, runtime, cancelled, started)
+        with engine.connect() as db:
             component = {
                 "transcribe": "asr",
                 "classify": "decision",
@@ -251,7 +271,14 @@ def run_stage(
 
 
 def _model_body(body: Mapping[str, object]) -> dict[str, object]:
-    return {key: value for key, value in body.items() if key != "execution_ms"}
+    return {key: value for key, value in body.items() if key not in {"execution_ms", "_runtime"}}
+
+
+def _transcript(body: Mapping[str, Any]) -> Transcript:
+    model = (
+        RealTranscript if body.get("provenance", {}).get("contract_version") == "2" else Transcript
+    )
+    return model.model_validate(_model_body(body))
 
 
 def _advance(db: Connection, job: UUID, now: datetime, causation: UUID | None) -> int:
@@ -319,7 +346,7 @@ def persist(
 ) -> None:
     job_id = lease.event.job_id
     if lease.name == "transcribe":
-        original = Transcript.model_validate(_model_body(result))
+        original = _transcript(result)
         db.execute(
             insert(transcripts).values(
                 id=original.id,
@@ -332,22 +359,23 @@ def persist(
                 synthetic=original.provenance.synthetic,
             )
         )
-        db.execute(
-            insert(transcript_segments),
-            [
-                {
-                    "id": segment.id,
-                    "transcript_id": original.id,
-                    "ordinal": ordinal,
-                    "start_ms": segment.start_ms,
-                    "end_ms": segment.end_ms,
-                    "speaker_role": segment.role,
-                    "original_text": segment.text,
-                    "confidence": segment.confidence,
-                }
-                for ordinal, segment in enumerate(original.segments)
-            ],
-        )
+        if original.segments:
+            db.execute(
+                insert(transcript_segments),
+                [
+                    {
+                        "id": segment.id,
+                        "transcript_id": original.id,
+                        "ordinal": ordinal,
+                        "start_ms": segment.start_ms,
+                        "end_ms": segment.end_ms,
+                        "speaker_role": segment.role,
+                        "original_text": segment.text,
+                        "confidence": segment.confidence,
+                    }
+                    for ordinal, segment in enumerate(original.segments)
+                ],
+            )
     elif lease.name == "classify":
         decision = Decision.model_validate(_model_body(result))
         db.execute(
@@ -356,7 +384,7 @@ def persist(
                 transcript_id=decision.transcript_id,
                 artifact_id=artifact,
                 decision_type=decision.kind,
-                result=result,
+                result={key: value for key, value in result.items() if key != "_runtime"},
             )
         )
     elif lease.name == "route":
@@ -365,7 +393,13 @@ def persist(
                 "aggregation",
                 {"outcome": result["outcome"], "policy_version": result["policy_version"]},
             ),
-            ("alignment", {"proposals": result["proposals"]}),
+            (
+                "alignment",
+                {
+                    "proposals": result["proposals"],
+                    **({"runtime": result["_runtime"]} if "_runtime" in result else {}),
+                },
+            ),
             (
                 "validation",
                 {
@@ -379,16 +413,14 @@ def persist(
                     stage_id=lease.event.stage_id,
                     kind=name,
                     body=body,
-                    contract_version="1",
-                    synthetic=True,
+                    contract_version="2" if "_runtime" in result else "1",
+                    synthetic="_runtime" not in result,
                     provenance={"source_artifact": str(artifact)},
                 )
             )
         summaries = {}
         if result["proposals"]:
-            original = Transcript.model_validate(
-                _model_body(_read_artifact(db, job_id, "transcribe"))
-            )
+            original = _transcript(_read_artifact(db, job_id, "transcribe"))
             extraction = Extraction.model_validate(
                 _model_body(_read_artifact(db, job_id, "extract"))
             )

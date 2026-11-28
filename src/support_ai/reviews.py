@@ -6,7 +6,7 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Request
 from pydantic import Field, model_validator
-from sqlalchemy import exists, func, insert, select, update
+from sqlalchemy import exists, insert, select, update
 from sqlalchemy.orm import Session
 
 from support_ai.auth import CurrentPrincipal, Principal
@@ -189,6 +189,7 @@ def _apply_disposition(
         select(transcripts.c.id).where(transcripts.c.job_id == run.id)
     ).scalar_one()
     # The model artifact remains the original proposal after a human change.
+    resolution = None
     if isinstance(data, Correction):
         candidate = Candidate(
             extraction_id=uuid4(),
@@ -203,12 +204,22 @@ def _apply_disposition(
             raise ApiError(409, "invalid_proposal", "Provide a corrected evidence-backed proposal.")
         proposal = Proposal.model_validate(row["proposal"])
         candidate = proposal.candidate
+        resolution = proposal.resolution
+        if data.disposition in ("new", "distinct") and row["reason_code"] in {
+            "alignment_review",
+            "alignment_uncertain",
+            "candidate_uncertain",
+        }:
+            raise ApiError(
+                409, "invalid_proposal", "Correct the uncertain evidence-backed proposal."
+            )
         primary, supporting, priority = (
             proposal.primary,
             tuple(proposal.supporting),
             proposal.priority,
         )
-    if not source_evidence(session.connection(), transcript, candidate.evidence):
+    verified = source_evidence(session.connection(), transcript, candidate.evidence)
+    if not verified:
         raise ApiError(
             422, "invalid_evidence", "Evidence must reference this run's original transcript."
         )
@@ -240,21 +251,34 @@ def _apply_disposition(
         session.execute(
             update(complaints).where(complaints.c.id == complaint_id).values(issue_id=issue)
         )
-    revision = session.scalar(
-        select(func.coalesce(func.max(complaint_revisions.c.revision), 0)).where(
-            complaint_revisions.c.complaint_id == complaint_id
+    previous = session.execute(
+        select(complaint_revisions.c.revision, complaint_revisions.c.summary)
+        .where(complaint_revisions.c.complaint_id == complaint_id)
+        .order_by(complaint_revisions.c.revision.desc())
+        .limit(1)
+    ).one_or_none()
+    summary = previous.summary if previous else None
+    if (
+        isinstance(data, Correction)
+        and summary
+        and not any(
+            summary in verified[reference.segment_id].original_text[reference.start : reference.end]
+            for reference in candidate.evidence
         )
-    )
+    ):
+        summary = None
+
     provenance = {"review_id": str(row["id"]), "policy_id": str(run.policy_id)}
     write_revision(
         session.connection(),
         complaint_id,
         transcript,
         candidate,
-        revision=int(revision or 0) + 1,
+        revision=previous.revision + 1 if previous else 1,
         approved=True,
         actor=current.id,
-        summary=None,
+        summary=summary,
+        resolution=resolution,
         evidence_verified=True,
         provenance=provenance,
     )

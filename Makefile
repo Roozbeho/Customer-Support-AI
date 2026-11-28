@@ -1,5 +1,6 @@
 UV ?= uv
 PYTEST_ARGS ?=
+VERIFY_ARGS ?=
 COMPOSE ?= docker compose
 
 .PHONY: setup lint format format-check typecheck test test-unit test-api coverage
@@ -85,4 +86,4 @@ clean-gate:
 
 .PHONY: verify
 verify: lint format-check typecheck
-	$(UV) run --locked python scripts/isolated_gate.py --compose "$(COMPOSE)" --coverage
+	$(UV) run --locked python scripts/isolated_gate.py --compose "$(COMPOSE)" --coverage $(VERIFY_ARGS)
