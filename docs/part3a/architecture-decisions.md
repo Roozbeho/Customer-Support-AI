@@ -14,3 +14,38 @@
 | Real browser gate with cached Chromium | Pin the matching Playwright release and use the verified full Chromium binary locally through `executablePath`. Reuse the current infrastructure harness. Browser fixtures stay synthetic, with actual Keycloak and workers. A separate integrated browser job proves the candidate deployed through the edge. [Playwright BrowserType](https://playwright.dev/docs/api/class-browsertype) |
 
 The [approved review](architecture-review.md) defines media renewal and revocation, keyed review receipts, upload reconciliation, scope parity and edge compatibility.
+
+The browser gate reproduced 429 responses when SPA chunks and Keycloak static
+resources shared the existing API and authentication rate bucket. The edge now
+gives those static paths their own bounded bucket. The existing limit still
+applies to API and identity protocol requests. The server still returns explicit
+errors for unknown or private service routes.
+
+For combined department and reviewer roles, the complaint list and complaint
+aggregate use the existing union of department-approved evidence and assigned
+review evidence. The ticket workload, ticket counts and department drill-downs
+retain the active ticket department predicates. A selected department applies
+its own active assignment filter in addition to the complaint grant predicate.
+Legacy ticket identifiers remain in the existing response. A supporting
+department receives no full recording link or assignee display name.
+
+Upload abandonment is serialized with reservation and finalization under the
+existing capacity lock. An accepted operation returns its original receipt and
+a live lease returns an in-progress result. An absent or expired operation
+records an actor-scoped fence in the existing idempotency table. The browser
+releases its old reference only after it observes the receipt or the fence.
+Existing manual and integration upload contracts still accept their previous
+reference formats.
+
+The reviewed amendment adds bounded history reads beside the established
+collections and makes compact workspaces opt-in. The new reads use existing
+indexes and a single PostgreSQL snapshot for each request. The cursor identifies
+the position within the current parent, grants and sort. Each request authorizes
+the parent again. No schema migration was introduced.
+
+Same-origin logout notifications use the Keycloak issuer, subject and session
+ID to target tabs in the same login. The receiving tab clears its workspace
+and releases each player. A bounded cleanup uses the captured bearer to delete
+the Redis grant through the authorized media endpoint. The token-bound expiry
+covers cleanup interrupted by navigation or loss of connectivity. Recorded
+grants include the verified session ID when the bearer has one.

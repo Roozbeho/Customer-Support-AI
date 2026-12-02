@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic
+from typing import Any
 from uuid import uuid4
 
 import anyio
@@ -15,7 +16,8 @@ from starlette.exceptions import HTTPException
 
 from support_ai.auth import OIDCVerifier
 from support_ai.catalog import router as catalog_router
-from support_ai.errors import ApiError
+from support_ai.dashboard import router as dashboard_router
+from support_ai.errors import ApiError, ErrorResponse
 from support_ai.identity import router as identity_router
 from support_ai.jobs import router as jobs_router
 from support_ai.logging import log_event
@@ -26,13 +28,54 @@ from support_ai.persistence.storage import S3Storage
 from support_ai.recordings import router as recordings_router
 from support_ai.registration import router as registration_router
 from support_ai.reviews import router as reviews_router
+from support_ai.run_views import router as run_views_router
 from support_ai.security import CommandBodyLimit
 from support_ai.security import router as security_router
 from support_ai.settings import Settings
 from support_ai.support_commands import router as support_commands_router
 from support_ai.support_views import router as support_views_router
+from support_ai.ticket_views import router as ticket_views_router
 
 _REQUEST_ID = re.compile(r"[a-f0-9]{32}")
+
+
+class SupportAPI(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is not None:
+            return self.openapi_schema
+        schema = super().openapi()
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        model = ErrorResponse.model_json_schema(ref_template="#/components/schemas/{model}")
+        schemas.update(model.pop("$defs", {}))
+        schemas["ErrorResponse"] = model
+        error = {
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
+            }
+        }
+        for path, methods in schema["paths"].items():
+            if not path.startswith("/api/v1/"):
+                continue
+            for operation in methods.values():
+                responses = operation.get("responses", {})
+                if "422" in responses:
+                    responses["422"] = {"description": "Request validation failed", **error}
+                if operation.get("security"):
+                    responses.setdefault("401", {"description": "Authentication required", **error})
+                    responses.setdefault("403", {"description": "Access denied", **error})
+        # Player-specific cookie names are selected with the documented player query ID.
+        scheme = "RecordingCookie"
+        schema["components"]["securitySchemes"][scheme] = {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "support_recording",
+            "description": (
+                "Use support_recording_<player UUID without hyphens> when player is set."
+            ),
+        }
+        recording = schema["paths"]["/api/v1/calls/{call_id}/audio"]["get"]
+        recording.setdefault("security", []).append({scheme: []})
+        return schema
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -86,7 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
             log_event("application_stopped", environment=config.environment)
 
-    app = FastAPI(
+    app = SupportAPI(
         title="Customer Support AI",
         version="1.0.0",
         lifespan=lifespan,
@@ -99,12 +142,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(security_router)
     app.include_router(identity_router)
     app.include_router(catalog_router)
+    app.include_router(dashboard_router)
     app.include_router(recordings_router)
     app.include_router(registration_router)
     app.include_router(jobs_router)
     app.include_router(support_views_router)
     app.include_router(support_commands_router)
     app.include_router(reviews_router)
+    app.include_router(run_views_router)
+    app.include_router(ticket_views_router)
 
     @app.middleware("http")
     async def request_context(

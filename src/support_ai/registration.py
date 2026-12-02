@@ -2,20 +2,22 @@
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import anyio
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 from redis.exceptions import RedisError
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import exists, func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_ai.auth import CurrentPrincipal, Principal, forbidden, load_principal
 from support_ai.catalog import MANUAL_SOURCE
-from support_ai.errors import ApiError
+from support_ai.errors import ADMISSION_ERRORS, COMMAND_ERRORS, ApiError, ErrorResponse
 from support_ai.identity import IdempotencyKey
 from support_ai.media import AudioMedia, ParsedUpload, inspect_audio, parse_upload
 from support_ai.persistence.schema_v1 import (
@@ -46,6 +48,9 @@ if current == 1 then redis.call('EXPIRE', KEYS[1], 60) end
 return current
 """
 _ACTIVE_JOB = ("QUEUED", "PROCESSING")
+_CLIENT_REFERENCE = r"^ui-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+ClientReference = Annotated[str, Query(pattern=_CLIENT_REFERENCE)]
+_ABANDONMENT = "call.register.abandon"
 
 
 class RegistrationInput(BaseModel):
@@ -60,6 +65,30 @@ class Registration(BaseModel):
     job_id: UUID
     status: Literal["queued"] = "queued"
     message: str = "Recording accepted for asynchronous processing."
+
+
+class RegistrationAccepted(BaseModel):
+    status: Literal["accepted"]
+    registration: Registration
+
+
+class RegistrationInProgress(BaseModel):
+    status: Literal["in_progress"]
+    retry_after_seconds: int
+
+
+class RegistrationRetryable(BaseModel):
+    status: Literal["retryable"]
+
+
+class RegistrationAbandoned(BaseModel):
+    status: Literal["abandoned"]
+
+
+RegistrationStatus = Annotated[
+    RegistrationAccepted | RegistrationInProgress | RegistrationRetryable | RegistrationAbandoned,
+    Field(discriminator="status"),
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +115,18 @@ def _busy() -> ApiError:
 
 def _unavailable() -> ApiError:
     return ApiError(503, "storage_unavailable", "Recording storage is unavailable.")
+
+
+async def _abandoned(session: AsyncSession, actor: UUID, client_reference: str) -> bool:
+    return bool(
+        await session.scalar(
+            select(idempotency_keys.c.id).where(
+                idempotency_keys.c.principal_id == actor,
+                idempotency_keys.c.operation == _ABANDONMENT,
+                idempotency_keys.c.key == client_reference,
+            )
+        )
+    )
 
 
 def _source(principal: Principal) -> UUID:
@@ -120,6 +161,14 @@ async def _reserve(
         current = await load_principal(session, actor.identity)
         if _source(current) != source:
             raise forbidden()
+        if source == MANUAL_SOURCE:
+            for reference in {data.external_call_id, f"ui-{key}"}:
+                if (
+                    reference
+                    and re.fullmatch(_CLIENT_REFERENCE, reference)
+                    and await _abandoned(session, current.id, reference)
+                ):
+                    raise ApiError(409, "registration_abandoned", "Registration was abandoned.")
         now = (await session.execute(select(func.clock_timestamp()))).scalar_one()
         if not await session.scalar(
             select(ingest_sources.c.id).where(
@@ -372,9 +421,32 @@ async def _finish(
         return response
 
 
+async def _admit(request: Request, actor: UUID) -> None:
+    config = request.app.state.settings
+    try:
+        hits = await request.app.state.cache.eval(
+            _RATE_LIMIT, 1, f"{config.redis_namespace}:upload:{actor}"
+        )
+    except RedisError:
+        raise ApiError(
+            503, "admission_unavailable", "Upload admission is temporarily unavailable."
+        ) from None
+    if hits > 60:
+        raise ApiError(
+            429, "rate_limited", "Upload rate limit exceeded.", headers={"Retry-After": "60"}
+        )
+
+
 @router.post(
     "",
     status_code=202,
+    responses={
+        **COMMAND_ERRORS,
+        **ADMISSION_ERRORS,
+        409: {"model": ErrorResponse, "headers": ADMISSION_ERRORS[429]["headers"]},
+        413: {"model": ErrorResponse},
+        503: {"model": ErrorResponse, "headers": ADMISSION_ERRORS[429]["headers"]},
+    },
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -404,20 +476,7 @@ async def register(
 ) -> Registration:
     source = _source(principal)
     config = request.app.state.settings
-    try:
-        hits = await request.app.state.cache.eval(
-            _RATE_LIMIT,
-            1,
-            f"{config.redis_namespace}:upload:{principal.id}",
-        )
-    except RedisError:
-        raise ApiError(
-            503, "admission_unavailable", "Upload admission is temporarily unavailable."
-        ) from None
-    if hits > 60:
-        raise ApiError(
-            429, "rate_limited", "Upload rate limit exceeded.", headers={"Retry-After": "60"}
-        )
+    await _admit(request, principal.id)
     storage: ObjectStorage | None = request.app.state.storage_uploader
     if storage is None:
         raise _unavailable()
@@ -467,6 +526,99 @@ async def register(
         slots.release()
     response.headers["Location"] = f"/api/v1/calls/{result.call_id}/processing-status"
     return result
+
+
+async def _registration_status(
+    session: AsyncSession, actor: UUID, client_reference: str
+) -> RegistrationStatus | None:
+    if await _abandoned(session, actor, client_reference):
+        return RegistrationAbandoned(status="abandoned")
+    progress = exists(
+        select(upload_attempts.c.id).where(
+            upload_attempts.c.call_id == calls.c.id,
+            upload_attempts.c.state == "RESERVED",
+            upload_attempts.c.lease_expires_at > func.clock_timestamp(),
+        )
+    )
+    row = (
+        await session.execute(
+            select(calls.c.registered_at, idempotency_keys.c.result, progress.label("active"))
+            .join(idempotency_keys, idempotency_keys.c.call_id == calls.c.id)
+            .where(
+                calls.c.source_id == MANUAL_SOURCE,
+                calls.c.external_call_id == client_reference,
+                calls.c.owner_id == actor,
+                idempotency_keys.c.principal_id == actor,
+                idempotency_keys.c.key == client_reference.removeprefix("ui-"),
+                idempotency_keys.c.operation == "call.register",
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    if row.registered_at is not None and row.result is not None:
+        return RegistrationAccepted(
+            status="accepted", registration=Registration.model_validate(row.result)
+        )
+    if row.active:
+        return RegistrationInProgress(status="in_progress", retry_after_seconds=2)
+    return RegistrationRetryable(status="retryable")
+
+
+@router.get(
+    "/registration-status",
+    response_model_exclude_none=True,
+    responses={404: {"model": ErrorResponse}},
+)
+async def registration_status(
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    client_reference: ClientReference,
+) -> RegistrationStatus:
+    principal.require("support_manager", "super_admin")
+    async with request.app.state.database() as session:
+        status = await _registration_status(session, principal.id, client_reference)
+    if status is None:
+        raise ApiError(404, "not_found", "Registration not found.")
+    if isinstance(status, RegistrationInProgress):
+        response.headers["Retry-After"] = str(status.retry_after_seconds)
+    return status
+
+
+@router.post(
+    "/registration-status/abandon",
+    response_model_exclude_none=True,
+    responses=ADMISSION_ERRORS,
+)
+async def abandon_registration(
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    client_reference: ClientReference,
+) -> RegistrationAccepted | RegistrationInProgress | RegistrationAbandoned:
+    principal.require("support_manager", "super_admin")
+    await _admit(request, principal.id)
+    async with request.app.state.database.begin() as session:
+        await session.execute(select(capacity_slots.c.singleton).with_for_update())
+        current = await load_principal(session, principal.identity)
+        current.require("support_manager", "super_admin")
+        status = await _registration_status(session, current.id, client_reference)
+        if isinstance(status, RegistrationInProgress):
+            response.headers["Retry-After"] = str(status.retry_after_seconds)
+            return status
+        if isinstance(status, RegistrationAccepted | RegistrationAbandoned):
+            return status
+        await session.execute(
+            insert(idempotency_keys).values(
+                principal_id=current.id,
+                operation=_ABANDONMENT,
+                key=client_reference,
+                fingerprint=hashlib.sha256(client_reference.encode()).hexdigest(),
+                fingerprint_version=1,
+            )
+        )
+        return RegistrationAbandoned(status="abandoned")
 
 
 @router.get("/{call_id}/processing-status")

@@ -3,14 +3,15 @@
 import asyncio
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 from typing import Annotated
 from uuid import UUID
 
 import httpx
 import jwt
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +49,8 @@ class TokenIdentity:
     issuer: str
     subject: str
     client_id: str
+    expires_at: int | None = field(default=None, compare=False, repr=False)
+    session_id: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +118,14 @@ class OIDCVerifier:
                 raise unauthorized()
         except (jwt.PyJWTError, OverflowError, TypeError, ValueError):
             raise unauthorized() from None
-        return TokenIdentity(self.settings.oidc_issuer, subject, client_id)
+        sid = claims.get("sid")
+        return TokenIdentity(
+            self.settings.oidc_issuer,
+            subject,
+            client_id,
+            claims["exp"],
+            sid if isinstance(sid, str) and 1 <= len(sid) <= 255 else None,
+        )
 
     async def _key(self, kid: str) -> jwt.PyJWK:
         if kid in self._keys and monotonic() < self._expires:
@@ -199,12 +209,15 @@ async def load_principal(session: AsyncSession, identity: TokenIdentity) -> Prin
     )
 
 
-async def active_principal(request: Request) -> Principal:
-    authorization = request.headers.get("authorization", "")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
+BearerCredentials = Annotated[
+    HTTPAuthorizationCredentials | None, Security(HTTPBearer(auto_error=False))
+]
+
+
+async def active_principal(request: Request, credentials: BearerCredentials) -> Principal:
+    if credentials is None:
         raise unauthorized()
-    identity = await request.app.state.oidc.verify(token)
+    identity = await request.app.state.oidc.verify(credentials.credentials)
     try:
         async with request.app.state.database() as session:
             return await load_principal(session, identity)

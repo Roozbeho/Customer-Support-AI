@@ -1,6 +1,6 @@
 # Part 3A · User inputs and acquisition checkpoints
 
-**APPROVED — READY FOR IMPLEMENTATION**
+**IMPLEMENTATION EVIDENCE AND FINAL BUILD PREREQUISITES**
 
 ### Decisions and dependencies
 
@@ -11,6 +11,24 @@
 | Deployment identity configuration | Existing local Keycloak is sufficient for development and tests. An existing imported realm needs the exact SPA entries added to the existing support-browser client by its authorized administrator or an isolated realm created for verification. Production issuer, HTTPS origin, consent, and retention are future operational inputs. |
 | Independent runner and capture | Current host has a working standalone Compose and a launchable matching Chromium. Another runner needs the same pinned inputs or its own documented preflight. Browser assets, inner image layers, and package downloads are subject to the same 200 MB gate. |
 | Part 2 evidence drift | Request fresh authorization only if a required real-provider gate is materially invalidated. Zero paid attempts are authorized for Part 3A. |
+
+### Implementation update
+
+The foundation acquisition is complete. The locked Linux x64 npm tarballs were
+bounded at 77,638,837 bytes, and the later Playwright Core peer correction
+installed from cache with npm in offline mode. Chromium 1234, FFmpeg 1011 and the
+pinned OCI base images were verified locally. See the [acquisition evidence](08-progress-and-handoff.md#mandatory-manual-download-checkpoint).
+
+The current runner can verify the integrated browser against the existing
+CPU runtime with current source overlaid. The separate canonical
+`--offline-build` gate requires the exact BuildKit cache for the no-network
+FFmpeg layer and the locked Python dependency cache. The first observed
+missing wheel is `cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl`
+(4,752,576 bytes, SHA-256 `9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079`).
+The pinned historical apt transfer was approximately 143.2 MB including
+indexes. Resolve and size all missing inputs together before any final cache
+priming. The unchanged cached-runtime build is available for focused verification.
+The historical planning estimates and acquisition commands are below.
 
 ### Candidate pins
 

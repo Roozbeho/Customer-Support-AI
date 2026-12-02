@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from support_ai.auth import CurrentPrincipal, Principal, load_principal
 from support_ai.catalog import MANAGERS, Entity, Page, PageSize, _page
-from support_ai.errors import ApiError
+from support_ai.errors import COMMAND_ERRORS, ApiError, ErrorResponse
 from support_ai.identity import IdempotencyKey
 from support_ai.persistence.schema_v1 import (
     audit_logs,
@@ -344,7 +344,7 @@ async def _command(
         return result
 
 
-@router.post("/{job_id}/cancel")
+@router.post("/{job_id}/cancel", responses=COMMAND_ERRORS)
 async def cancel(
     request: Request,
     principal: CurrentPrincipal,
@@ -355,7 +355,9 @@ async def cancel(
     return await _command(request, principal, job_id, data, idempotency_key, "cancel")
 
 
-@router.post("/{job_id}/retry", status_code=202)
+@router.post(
+    "/{job_id}/retry", status_code=202, responses={**COMMAND_ERRORS, 503: {"model": ErrorResponse}}
+)
 async def retry(
     request: Request,
     principal: CurrentPrincipal,

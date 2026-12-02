@@ -1,0 +1,7 @@
+services:
+  api:
+    environment:
+      SUPPORT_AI_FRONTEND_ORIGIN: http://127.0.0.1:${SUPPORT_EDGE_PORT:-18080}
+  edge:
+    volumes:
+      - ./frontend/dist:/opt/support/frontend:ro

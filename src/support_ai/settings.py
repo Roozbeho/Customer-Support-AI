@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     oidc_issuer: str = "http://localhost:18080/realms/support-dev"
     oidc_jwks_url: str = "http://keycloak:8080/realms/support-dev/protocol/openid-connect/certs"
     oidc_audience: str = "support-api"
+    frontend_origin: str | None = None
     oidc_allowed_clients: tuple[str, ...] = ("support-browser", "support-ingest")
 
     oidc_service_clients: tuple[str, ...] = ("support-ingest",)
@@ -82,6 +83,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_profile(self) -> Self:
+        if self.frontend_origin is not None:
+            origin = _parsed_url(self.frontend_origin)
+            if (
+                self.frontend_origin != f"{origin.scheme}://{origin.netloc}"
+                or origin.username is not None
+                or not (
+                    origin.scheme == "https"
+                    or (
+                        origin.scheme == "http"
+                        and self.environment in ("development", "test")
+                        and origin.hostname == "127.0.0.1"
+                    )
+                )
+            ):
+                raise ValueError("The SPA requires an exact HTTPS or test loopback origin.")
         db = _parsed_url(self.database_url.get_secret_value())
         broker = _parsed_url(self.rabbitmq_url.get_secret_value())
         redis = _parsed_url(self.redis_url.get_secret_value())

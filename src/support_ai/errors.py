@@ -2,6 +2,31 @@ from collections.abc import Mapping
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str
+    details: dict[str, object]
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorBody
+
+
+COMMAND_ERRORS: dict[int | str, dict[str, object]] = {
+    404: {"model": ErrorResponse},
+    409: {"model": ErrorResponse},
+}
+ADMISSION_ERRORS: dict[int | str, dict[str, object]] = {
+    429: {
+        "model": ErrorResponse,
+        "headers": {"Retry-After": {"schema": {"type": "string"}}},
+    },
+    503: {"model": ErrorResponse},
+}
 
 
 class ApiError(Exception):

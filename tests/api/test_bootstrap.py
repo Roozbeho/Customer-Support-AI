@@ -78,3 +78,49 @@ async def test_error_responses_and_logs_exclude_untrusted_values(caplog):
     completed = [record for record in caplog.records if record.msg == "request_completed"]
     assert len(completed) == 4
     assert all(json.loads(record.event)["request_id"] for record in completed)
+
+
+@pytest.mark.contract
+async def test_history_and_admission_openapi_contract():
+    schema = create_app(Settings(_env_file=None)).openapi()
+    paths = schema["paths"]
+    legacy = [
+        "/tickets/{ticket_id}/history",
+        "/complaints/{complaint_id}/revisions",
+        "/calls/{call_id}/transcripts",
+    ]
+    for suffix in legacy:
+        response = paths["/api/v1" + suffix]["get"]["responses"]["200"]
+        projection = response["content"]["application/json"]["schema"]
+        assert projection.get("type") == "array" or all(
+            alternative["type"] == "array" for alternative in projection["anyOf"]
+        )
+    for suffix in [
+        "/tickets/{ticket_id}/history/page",
+        "/tickets/{ticket_id}/complaints",
+        "/complaints/{complaint_id}/revisions/page",
+        "/calls/{call_id}/transcripts/segments",
+        "/reviews/{review_id}/history",
+        "/reviews/{review_id}/eligible-issues",
+    ]:
+        operation = paths["/api/v1" + suffix]["get"]
+        params = {param["name"]: param["schema"] for param in operation["parameters"]}
+        assert params["limit"]["default"] == 25
+        assert params["limit"]["maximum"] == 100
+        assert set(operation["responses"]) == {"200", "401", "403", "404", "422"}
+        ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        projection = schema["components"]["schemas"][ref.split("/")[-1]]
+        assert {"items", "next_cursor"} <= projection["properties"].keys()
+    item = schema["components"]["schemas"]["TicketHistoryItem"]
+    assert item["type"] == "object"
+    assert {"actor_id", "reason", "details"}.isdisjoint(item["required"])
+    audio = paths["/api/v1/calls/{call_id}/audio"]["get"]
+    assert {"RecordingCookie": []} in audio["security"]
+    assert {"HTTPBearer": []} in audio["security"]
+    assert "Content-Range" in audio["responses"]["206"]["headers"]
+    assert "Content-Range" in audio["responses"]["416"]["headers"]
+    upload = paths["/api/v1/calls"]["post"]["responses"]
+    assert {"202", "409", "413", "429", "503"} <= upload.keys()
+    assert "Retry-After" in upload["429"]["headers"]
+    assert "404" in paths["/api/v1/calls/registration-status"]["get"]["responses"]
+    assert "409" in paths["/api/v1/tickets/{ticket_id}"]["patch"]["responses"]

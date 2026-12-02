@@ -11,11 +11,11 @@ from test_identity import _browser_token
 pytestmark = [pytest.mark.m07, pytest.mark.integration]
 
 
-def sample_audio():
+def sample_audio(seconds: float = 0.25):
     result = io.BytesIO()
     with wave.open(result, "wb") as wav:
         wav.setparams((1, 2, 8000, 0, "NONE", "uncompressed"))
-        wav.writeframes(b"\0" * 4000)
+        wav.writeframes(b"\0" * int(16000 * seconds))
     return result.getvalue()
 
 
@@ -46,6 +46,13 @@ def test_durable_registration_and_conflicting_replay(infra):
         other_key = {**auth, "Idempotency-Key": str(uuid4())}
         replay = client.post(path, headers=other_key, data=details, files=files)
         assert replay.status_code == 202 and replay.json() == data
+        waiting = client.get(
+            path + f"/{data['call_id']}/transcripts/segments",
+            headers=auth,
+            params={"job_id": data["job_id"]},
+        )
+        assert waiting.status_code == 200
+        assert waiting.json() == {"items": [], "next_cursor": None, "transcript": None}
         assert client.get(path + f"/{data['call_id']}/audio", headers=auth).content == blob
 
     source = """
@@ -399,8 +406,9 @@ def test_database_finalization_failure_rolls_back_registration(infra):
 
     project, endpoint, compose = infra
     assert os.environ.get("SUPPORT_M02_ALLOW_FAULTS") == "1"
-    marker = uuid4().hex
-    identifier = f"m07_fail_{marker}"
+    operation = uuid4()
+    marker = f"ui-{operation}"
+    identifier = f"m07_fail_{operation.hex}"
     database = project.replace("-", "_")
 
     def sql(statement):
@@ -436,12 +444,18 @@ def test_database_finalization_failure_rolls_back_registration(infra):
             token = _browser_token(client, project, endpoint, "synthetic-admin")
             response = client.post(
                 "/api/v1/calls",
-                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": str(uuid4())},
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": str(operation)},
                 data={"recorded_at": "2026-11-27T12:00:00Z", "external_call_id": marker},
                 files={"audio": ("fixture.wav", sample_audio(), "audio/wav")},
             )
             assert response.status_code == 500
             assert "finalization fault" not in response.text
+            lookup = {"client_reference": marker}
+            status_path = "/api/v1/calls/registration-status"
+            headers = {"Authorization": f"Bearer {token}"}
+            held = client.post(status_path + "/abandon", headers=headers, params=lookup)
+            assert held.json() == {"status": "in_progress", "retry_after_seconds": 2}
+            assert held.headers["Retry-After"] == "2"
         state = sql(f"""
             SELECT c.registered_at IS NULL,
                 EXISTS (SELECT 1 FROM upload_attempts u WHERE u.call_id=c.id AND state='RESERVED'),
@@ -451,5 +465,124 @@ def test_database_finalization_failure_rolls_back_registration(infra):
             FROM calls c WHERE c.external_call_id='{marker}';
         """)
         assert state.strip() == "t|t|f|f|f"
+        sql(f"""
+            UPDATE upload_attempts SET lease_expires_at = clock_timestamp() - interval '1 second'
+            WHERE call_id = (SELECT id FROM calls WHERE external_call_id = '{marker}');
+        """)
+        with httpx.Client(base_url=endpoint, timeout=15, trust_env=False) as client:
+            assert client.get(status_path, headers=headers, params=lookup).json() == {
+                "status": "retryable",
+            }
+            assert client.post(status_path + "/abandon", headers=headers, params=lookup).json() == {
+                "status": "abandoned",
+            }
     finally:
         sql(f"DROP TRIGGER {identifier} ON outbox_events; DROP FUNCTION {identifier}();")
+
+
+def test_abandonment_fences_late_uploads_and_preserves_a_racing_receipt(infra):
+    project, endpoint, compose = infra
+    path = "/api/v1/calls"
+    audio = {"audio": ("fixture.wav", sample_audio(), "audio/wav")}
+    with httpx.Client(base_url=endpoint, timeout=15, trust_env=False) as client:
+        token = _browser_token(client, project, endpoint, "synthetic-admin")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        def status(key):
+            return client.get(
+                path + "/registration-status",
+                headers=headers,
+                params={"client_reference": f"ui-{key}"},
+            )
+
+        def abandon(key):
+            return client.post(
+                path + "/registration-status/abandon",
+                headers=headers,
+                params={"client_reference": f"ui-{key}"},
+            )
+
+        def upload(key, reference=None):
+            return client.post(
+                path,
+                headers={**headers, "Idempotency-Key": str(key)},
+                data={
+                    "recorded_at": "2026-03-19T10:00:00Z",
+                    "external_call_id": reference or f"ui-{key}",
+                },
+                files=audio,
+            )
+
+        rejected_key = uuid4()
+        assert status(rejected_key).status_code == 404
+        assert abandon(rejected_key).json() == {"status": "abandoned"}
+        assert abandon(rejected_key).json() == {"status": "abandoned"}
+        assert status(rejected_key).json() == {"status": "abandoned"}
+        for replay in (
+            upload(rejected_key),
+            upload(rejected_key, "changed-reference"),
+            upload(uuid4(), f"ui-{rejected_key}"),
+        ):
+            assert replay.status_code == 409, replay.text
+            assert replay.json()["error"]["code"] == "registration_abandoned"
+
+        accepted_key = uuid4()
+        accepted = upload(accepted_key)
+        assert accepted.status_code == 202, accepted.text
+        accepted_receipt = {"status": "accepted", "registration": accepted.json()}
+        assert abandon(accepted_key).json() == accepted_receipt
+        assert upload(accepted_key).json() == accepted.json()
+
+        racing_key = uuid4()
+        barrier = Barrier(2)
+
+        def compete(operation):
+            barrier.wait(timeout=10)
+            return operation(racing_key)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sent = pool.submit(compete, upload)
+            closed = pool.submit(compete, abandon)
+            sent_response = sent.result(timeout=20)
+            close_response = closed.result(timeout=20)
+        assert close_response.status_code == 200
+        final = status(racing_key).json()
+        if sent_response.status_code == 202:
+            assert close_response.json()["status"] in {"accepted", "in_progress"}
+            assert final == {"status": "accepted", "registration": sent_response.json()}
+        else:
+            assert sent_response.status_code == 409, sent_response.text
+            assert close_response.json() == final == {"status": "abandoned"}
+
+    output = compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "-e",
+        "REJECTED_REFERENCE",
+        "-e",
+        "ACCEPTED_CALL",
+        "api",
+        "python",
+        "-",
+        source="""
+import os
+from sqlalchemy import text
+from support_ai.persistence.database import sync_engine
+from support_ai.settings import Settings
+with sync_engine(Settings()).connect() as db:
+    assert db.scalar(text(
+        "SELECT count(*) FROM calls WHERE external_call_id=:reference"
+    ), {"reference": os.environ["REJECTED_REFERENCE"]}) == 0
+    assert db.scalar(text(
+        "SELECT count(*) FROM processing_jobs WHERE call_id=:call"
+    ), {"call": os.environ["ACCEPTED_CALL"]}) == 1
+print("expected durable registration effects")
+""",
+        variables={
+            "REJECTED_REFERENCE": f"ui-{rejected_key}",
+            "ACCEPTED_CALL": accepted.json()["call_id"],
+        },
+    )
+    assert "expected durable registration effects" in output

@@ -4,7 +4,8 @@ import base64
 import binascii
 import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID
@@ -16,8 +17,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from support_ai.auth import CurrentPrincipal, load_principal
-from support_ai.errors import ApiError
+from support_ai.auth import CurrentPrincipal, Principal, load_principal
+from support_ai.errors import ApiError, ErrorResponse
 from support_ai.identity import IdempotencyKey
 from support_ai.persistence.schema_v1 import (
     audit_logs,
@@ -40,6 +41,11 @@ FieldName = Annotated[str, StringConstraints(min_length=1, max_length=48)]
 FieldValue = Annotated[str, StringConstraints(max_length=512)]
 CustomerMetadata = Annotated[dict[FieldName, FieldValue], Field(max_length=20)]
 PageSize = Annotated[int, Field(ge=1, le=100)]
+PageCursor = Annotated[str, Field(min_length=1, max_length=512)]
+PAGE_ERRORS: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorResponse},
+    422: {"model": ErrorResponse},
+}
 
 
 class CustomerCreate(BaseModel):
@@ -139,10 +145,56 @@ def _decode_cursor(context: str, cursor: str) -> tuple[datetime, UUID]:
             base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True)
         )
         timestamp = datetime.fromisoformat(timestamp)
-        if scope != context or timestamp.tzinfo is None:
+        uuid = UUID(hex=identifier)
+        if scope != context or timestamp.tzinfo is None or identifier != uuid.hex:
             raise ValueError
-        return timestamp, UUID(hex=identifier)
+        return timestamp, uuid
     except (ValueError, TypeError, AttributeError, binascii.Error):
+        raise ApiError(422, "invalid_cursor", "Cursor does not match this listing.") from None
+
+
+def extended_cursor_context(legacy: str, *filters: object) -> str:
+    normalized = [
+        value.astimezone(UTC) if isinstance(value, datetime) and value.tzinfo else value
+        for value in filters
+    ]
+    encoded = json.dumps([legacy, *normalized], default=str, separators=(",", ":")).encode()
+    return "v2:" + hashlib.sha256(encoded).hexdigest()
+
+
+@asynccontextmanager
+async def history_snapshot(
+    request: Request, principal: Principal
+) -> AsyncIterator[tuple[AsyncSession, Principal]]:
+    async with request.app.state.database.begin() as session:
+        await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        yield session, await load_principal(session, principal.identity)
+
+
+def history_context(operation: str, principal: Principal, *scope: object) -> str:
+    return extended_cursor_context(
+        "history-v1",
+        operation,
+        principal.id,
+        sorted(principal.roles),
+        sorted(principal.departments),
+        *scope,
+    )
+
+
+def ordinal_cursor(context: str, position: int) -> str:
+    return base64.urlsafe_b64encode(json.dumps([context, position]).encode()).decode().rstrip("=")
+
+
+def decode_ordinal(context: str, cursor: str) -> int:
+    try:
+        scope, position = json.loads(
+            base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True)
+        )
+        if scope != context or type(position) is not int or not 0 <= position < 2**63:
+            raise ValueError
+        return position
+    except (ValueError, TypeError, binascii.Error):
         raise ApiError(422, "invalid_cursor", "Cursor does not match this listing.") from None
 
 
@@ -155,11 +207,19 @@ async def _page[T: Entity](
     context: str,
     cursor: str | None,
     limit: int,
+    oldest_first: bool = False,
 ) -> Page[T]:
+    position = tuple_(columns.created_at, columns.id)
     if cursor is not None:
         timestamp, identifier = _decode_cursor(context, cursor)
-        query = query.where(tuple_(columns.created_at, columns.id) < (timestamp, identifier))
-    query = query.order_by(columns.created_at.desc(), columns.id.desc()).limit(limit + 1)
+        edge = (timestamp, identifier)
+        query = query.where(position > edge if oldest_first else position < edge)
+    order = (
+        (columns.created_at.asc(), columns.id.asc())
+        if oldest_first
+        else (columns.created_at.desc(), columns.id.desc())
+    )
+    query = query.order_by(*order).limit(limit + 1)
     rows = (await session.execute(query)).mappings().all()
     items = [model.model_validate(row) for row in rows[:limit]]
     next_cursor = _cursor(context, items[-1]) if len(rows) > limit else None

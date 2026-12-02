@@ -9,12 +9,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy import Select, delete, exists, func, insert, select, text, update
 from sqlalchemy.orm import Session
 
 from support_ai.auth import CurrentPrincipal, Principal, forbidden, load_principal
 from support_ai.catalog import MANAGERS, Code, _check_version
-from support_ai.errors import ApiError
+from support_ai.errors import COMMAND_ERRORS, ApiError, ErrorResponse
 from support_ai.identity import IdempotencyKey
 from support_ai.persistence.schema_v1 import (
     audio_files,
@@ -48,7 +48,7 @@ router = APIRouter(prefix="/api/v1", tags=["support commands"])
 States = Literal[
     "OPEN", "ASSIGNED", "IN_PROGRESS", "WAITING_FOR_CUSTOMER", "RESOLVED", "CLOSED", "REJECTED"
 ]
-Sequence = {
+Sequence: dict[str, set[States]] = {
     "OPEN": {"REJECTED"},
     "ASSIGNED": {"IN_PROGRESS", "REJECTED"},
     "IN_PROGRESS": {"WAITING_FOR_CUSTOMER", "RESOLVED"},
@@ -165,6 +165,21 @@ def _one(session: Session, query: Any) -> Any:
     return record
 
 
+def ticket_action_allowed(
+    current: Principal, row: Any, action: str, *, primary_scope: bool
+) -> bool:
+    if not current.roles.isdisjoint(MANAGERS):
+        return True
+    return primary_scope and (
+        ("department_manager" in current.roles and action != "update")
+        or (
+            action == "transition"
+            and "department_employee" in current.roles
+            and row["assignee_id"] == current.id
+        )
+    )
+
+
 def _ticket_row(session: Session, current: Principal, identifier: UUID, action: str) -> Any:
     scoped = ticket_query(current).where(tickets.c.id == identifier)
     row = _one(session, scoped)
@@ -172,17 +187,10 @@ def _ticket_row(session: Session, current: Principal, identifier: UUID, action: 
     row = _one(session, scoped.with_for_update(of=tickets))
     if not current.roles.isdisjoint(MANAGERS):
         return row
-    if not session.scalar(select(department_scope(row["issue_id"], current, primary=True))):
+    primary = bool(session.scalar(select(department_scope(row["issue_id"], current, primary=True))))
+    if not ticket_action_allowed(current, row, action, primary_scope=primary):
         raise forbidden()
-    if "department_manager" in current.roles and action != "update":
-        return row
-    if (
-        action == "transition"
-        and "department_employee" in current.roles
-        and row["assignee_id"] == current.id
-    ):
-        return row
-    raise forbidden()
+    return row
 
 
 def _primary(session: Session, issue: UUID) -> UUID:
@@ -201,21 +209,26 @@ def _primary(session: Session, issue: UUID) -> UUID:
     return cast(UUID, row["department_id"])
 
 
+def assignee_candidates(department: UUID) -> Select[Any]:
+    return (
+        select(users.c.id, users.c.display_name)
+        .join(user_departments, user_departments.c.user_id == users.c.id)
+        .where(
+            users.c.active.is_(True),
+            user_departments.c.department_id == department,
+            exists(
+                select(user_roles.c.user_id).where(
+                    user_roles.c.user_id == users.c.id,
+                    user_roles.c.role_code.in_(("department_manager", "department_employee")),
+                )
+            ),
+        )
+    )
+
+
 def _eligible_assignee(session: Session, identifier: UUID, department: UUID) -> bool:
     return (
-        session.scalar(
-            select(users.c.id)
-            .join(user_roles, user_roles.c.user_id == users.c.id)
-            .join(user_departments, user_departments.c.user_id == users.c.id)
-            .where(
-                users.c.id == identifier,
-                users.c.active.is_(True),
-                user_roles.c.role_code.in_(("department_manager", "department_employee")),
-                user_departments.c.department_id == department,
-            )
-            .limit(1)
-        )
-        is not None
+        session.scalar(assignee_candidates(department).where(users.c.id == identifier)) is not None
     )
 
 
@@ -380,7 +393,7 @@ async def _ticket_command(
     )
 
 
-@router.patch("/tickets/{ticket_id}")
+@router.patch("/tickets/{ticket_id}", responses=COMMAND_ERRORS)
 async def edit_ticket(
     request: Request,
     principal: CurrentPrincipal,
@@ -390,7 +403,7 @@ async def edit_ticket(
     return await _ticket_command(request, principal, ticket_id, "update", data, None)
 
 
-@router.post("/tickets/{ticket_id}/assign")
+@router.post("/tickets/{ticket_id}/assign", responses=COMMAND_ERRORS)
 async def assign_ticket(
     request: Request,
     principal: CurrentPrincipal,
@@ -401,7 +414,7 @@ async def assign_ticket(
     return await _ticket_command(request, principal, ticket_id, "assign", data, idempotency_key)
 
 
-@router.post("/tickets/{ticket_id}/transition")
+@router.post("/tickets/{ticket_id}/transition", responses=COMMAND_ERRORS)
 async def transition_ticket(
     request: Request,
     principal: CurrentPrincipal,
@@ -480,7 +493,11 @@ def _new_run(
     return ReprocessResult(call_id=row["call_id"], job_id=job, parent_job_id=row["id"])
 
 
-@router.post("/calls/{call_id}/reprocess", status_code=202)
+@router.post(
+    "/calls/{call_id}/reprocess",
+    status_code=202,
+    responses={**COMMAND_ERRORS, 503: {"model": ErrorResponse}},
+)
 async def reprocess(
     request: Request,
     response: Response,

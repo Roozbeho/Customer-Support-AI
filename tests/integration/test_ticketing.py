@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -102,6 +104,9 @@ def test_reprocess_requires_human_link_and_keeps_ticket_identity(ticket_stack):
         _wait(compose, project, job, "COMPLETED")
         call = client.get(f"/api/v1/jobs/{job}", headers=auth).json()["call_id"]
         (ticket,) = _items(client, "tickets", auth, call_id=call)
+        segments = f"/api/v1/calls/{call}/transcripts/segments"
+        original = client.get(segments, headers=auth, params={"job_id": job})
+        assert original.status_code == 200 and original.json()["items"]
         headers = {**auth, "Idempotency-Key": str(uuid4())}
         path = f"/api/v1/calls/{call}/reprocess"
         body = {
@@ -113,6 +118,19 @@ def test_reprocess_requires_human_link_and_keeps_ticket_identity(ticket_stack):
         second = response.json()["job_id"]
         assert client.post(path, headers=headers, json=body).json()["job_id"] == second
         _wait(compose, project, second, "NEEDS_REVIEW")
+        new_segments = client.get(segments, headers=auth, params={"job_id": second})
+        assert new_segments.status_code == 200 and new_segments.json()["items"]
+        assert new_segments.json()["transcript"]["id"] != original.json()["transcript"]["id"]
+        foreign = client.get(
+            segments,
+            headers=auth,
+            params={
+                "job_id": second,
+                "start_segment_id": original.json()["items"][0]["id"],
+            },
+        )
+        assert foreign.status_code == 404
+        assert client.get(segments, headers=auth, params={"job_id": job}).json() == original.json()
         (review,) = _items(client, "reviews", auth, job_id=second)
         command = {
             "expected_version": review["version"],
@@ -193,6 +211,99 @@ def test_supporting_department_can_read_approved_evidence_but_cannot_transition(
             assert evidence.status_code == 200
             assert "تأخیر" in evidence.json()[0]["text"]
             assert "شماره فروش" not in evidence.text
+            (revision,) = client.get(f"{path}/revisions", headers=scoped).json()
+            assert revision["actor_id"] is None
+            for sort in ("oldest", "newest"):
+                page = client.get(f"{path}/revisions/page", headers=scoped, params={"sort": sort})
+                assert page.status_code == 200
+                assert page.json() == {"items": [revision], "next_cursor": None}
+            history_path = f"/api/v1/tickets/{ticket['id']}/history"
+            manager_page = client.get(f"{history_path}/page", headers=admin, params={"limit": 1})
+            assert manager_page.status_code == 200
+            assert "actor_id" in manager_page.json()["items"][0]
+            _db(
+                compose,
+                project,
+                """
+INSERT INTO ticket_status_history(ticket_id, action, state, reason)
+SELECT t.id, 'paging', t.state, 'manager only reason'
+FROM tickets t JOIN complaints c ON c.issue_id=t.issue_id
+WHERE c.job_id=:'job'::uuid;
+""",
+                job,
+            )
+            first = client.get(f"{history_path}/page", headers=scoped, params={"limit": 1})
+            assert first.status_code == 200
+            cursor = first.json()["next_cursor"]
+            assert cursor
+            assert set(first.json()["items"][0]) == {
+                "id",
+                "state",
+                "previous_state",
+                "created_at",
+                "action",
+            }
+            assert (
+                client.get(
+                    f"{history_path}/page", headers=admin, params={"cursor": cursor}
+                ).status_code
+                == 422
+            )
+            related = client.get(f"/api/v1/tickets/{ticket['id']}/complaints", headers=scoped)
+            assert related.status_code == 200
+            assert related.json()["items"] == [{"id": complaint["id"]}]
+
+            local_day = (
+                datetime.fromisoformat(ticket["created_at"])
+                .astimezone(ZoneInfo("Asia/Tehran"))
+                .date()
+                .isoformat()
+            )
+            dash = client.get(
+                "/api/v1/dashboard",
+                headers=scoped,
+                params={
+                    "date_from": local_day,
+                    "date_to": local_day,
+                    "department_id": departments["sales"],
+                },
+            )
+            assert dash.status_code == 200
+            totals = dash.json()
+            assert "calls" not in totals and "reviews" not in totals
+            window = {
+                "created_since": totals["window_from"],
+                "created_before": totals["window_before"],
+                "department_id": departments["sales"],
+                "limit": 100,
+            }
+            for collection in ("tickets", "complaints"):
+                filters = {
+                    **window,
+                    **({"latest_run": "true"} if collection == "complaints" else {}),
+                }
+                count = 0
+                while True:
+                    page = client.get(f"/api/v1/{collection}", headers=scoped, params=filters)
+                    assert page.status_code == 200
+                    result = page.json()
+                    count += len(result["items"])
+                    if not result["next_cursor"]:
+                        break
+                    filters["cursor"] = result["next_cursor"]
+                assert count > 0
+                assert totals[collection]["total"] == count
+            assert {row["department_id"] for row in totals["workload"]} == {departments["sales"]}
+            denied = client.get(
+                "/api/v1/dashboard",
+                headers=scoped,
+                params={
+                    "date_from": local_day,
+                    "date_to": local_day,
+                    "department_id": departments["finance"],
+                },
+            )
+            assert denied.status_code == 404
             assert client.get(f"{path}/predictions", headers=scoped).status_code == 404
             assert client.get(f"/api/v1/calls/{call}/audio", headers=scoped).status_code == 404
             assert (
@@ -223,6 +334,13 @@ def test_supporting_department_can_read_approved_evidence_but_cannot_transition(
             assert _items(client, "complaints", scoped, call_id=call) == []
             assert (
                 client.get(f"/api/v1/tickets/{ticket['id']}/history", headers=scoped).status_code
+                == 404
+            )
+            denied = client.get(f"{history_path}/page", headers=scoped, params={"cursor": cursor})
+            assert denied.status_code == 404
+            assert denied.json()["error"]["details"] == {}
+            assert (
+                client.get(f"/api/v1/tickets/{ticket['id']}/complaints", headers=scoped).status_code
                 == 404
             )
             assert client.get(f"{path}/evidence", headers=scoped).status_code == 404
@@ -415,20 +533,73 @@ def test_assigned_reviewer_and_primary_employee_scope(ticket_stack):
             )
             assert assigned.status_code == 200, assigned.text
             assert client.get(review_path, headers=subject).status_code == 200
-            assert client.get(f"{complaint_path}/evidence", headers=subject).status_code == 200
-            assert client.get(f"{complaint_path}/predictions", headers=subject).status_code == 404
-            resolved = _post(
+            workspace = client.get(f"{review_path}/workspace", headers=subject)
+            assert workspace.status_code == 200, workspace.text
+            assert workspace.json()["call_id"] is None
+            assert workspace.json()["issues"] == []
+            excerpt = workspace.json()["evidence"][0]
+            broader = _post(
                 client,
-                f"{review_path}/approve",
+                f"{review_path}/correct",
                 subject,
                 {
+                    "expected_version": assigned.json()["version"],
+                    "reason": "Out of scope",
+                    "title": "Synthetic",
+                    "disposition": "no_ticket",
+                    "evidence": [
+                        {
+                            "segment_id": excerpt["segment_id"],
+                            "start": excerpt["start_offset"],
+                            "end": excerpt["end_offset"] + 1,
+                        }
+                    ],
+                },
+            )
+            assert broader.status_code == 422, broader.text
+            assert client.get(f"{complaint_path}/evidence", headers=subject).status_code == 200
+            assert client.get(f"{complaint_path}/predictions", headers=subject).status_code == 404
+            for collection in ("history", "eligible-issues"):
+                assert client.get(f"{review_path}/{collection}", headers=subject).status_code == 403
+            key = str(uuid4())
+            resolved = client.post(
+                f"{review_path}/approve",
+                headers={**subject, "Idempotency-Key": key},
+                json={
                     "expected_version": assigned.json()["version"],
                     "reason": "Confirm original evidence",
                 },
             )
             assert resolved.status_code == 200, resolved.text
             assert client.get(review_path, headers=subject).status_code == 404
+            receipt_path = f"{review_path}/receipt?action=approve"
+            receipt = client.get(receipt_path, headers={**subject, "Idempotency-Key": key})
+            assert receipt.status_code == 200, receipt.text
+            assert receipt.json() == {
+                "id": review["id"],
+                "state": "APPROVED",
+                "version": resolved.json()["version"],
+            }
+            assert (
+                client.get(
+                    receipt_path,
+                    headers={**admin, "Idempotency-Key": key},
+                ).status_code
+                == 404
+            )
             assert client.get(f"{complaint_path}/evidence", headers=subject).status_code == 404
+
+            _db(
+                compose,
+                project,
+                """
+UPDATE idempotency_keys SET expires_at=clock_timestamp() - interval '1 second'
+WHERE operation='review.approve' AND key=:'job';
+""",
+                key,
+            )
+            expired = client.get(receipt_path, headers={**subject, "Idempotency-Key": key})
+            assert expired.status_code == 404
 
             dept = next(d for d in _items(client, "departments", admin) if d["code"] == "logistics")
             changed = client.patch(
@@ -442,6 +613,8 @@ def test_assigned_reviewer_and_primary_employee_scope(ticket_stack):
             )
             assert changed.status_code == 200, changed.text
             user = changed.json()
+            denied_receipt = client.get(receipt_path, headers={**subject, "Idempotency-Key": key})
+            assert denied_receipt.status_code == 403
             call = client.get(f"/api/v1/jobs/{job}", headers=admin).json()["call_id"]
             (ticket,) = _items(client, "tickets", subject, call_id=call)
             ticket_path = f"/api/v1/tickets/{ticket['id']}"
@@ -464,6 +637,14 @@ def test_assigned_reviewer_and_primary_employee_scope(ticket_stack):
                 },
             )
             assert assigned.status_code == 200, assigned.text
+            visible = client.get(f"{ticket_path}/workspace", headers=subject)
+            assert visible.status_code == 200, visible.text
+            assert visible.json()["allowed_transitions"] == ["IN_PROGRESS"]
+            assert not visible.json()["can_assign"]
+            assert not visible.json()["can_edit"]
+            assert (
+                client.get(f"{ticket_path}/eligible-assignees", headers=subject).status_code == 403
+            )
             transition["expected_version"] = assigned.json()["version"]
             progressed = _post(client, f"{ticket_path}/transition", subject, transition)
             assert progressed.status_code == 200, progressed.text
@@ -471,6 +652,14 @@ def test_assigned_reviewer_and_primary_employee_scope(ticket_stack):
             history = client.get(f"{ticket_path}/history", headers=subject).json()
             assert [event["state"] for event in history] == ["OPEN", "ASSIGNED", "IN_PROGRESS"]
             assert all("reason" not in event for event in history)
+            response = client.get(f"{ticket_path}/history/page", headers=subject)
+            assert response.status_code == 200
+            paged = response.json()
+            assert paged["next_cursor"] is None
+            assert [event["id"] for event in paged["items"]] == [event["id"] for event in history]
+            assert all(
+                {"actor_id", "reason", "details"}.isdisjoint(event) for event in paged["items"]
+            )
         finally:
             restored = client.patch(
                 f"/api/v1/users/{user['id']}",

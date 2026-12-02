@@ -1,0 +1,37 @@
+name: Verify Part 3A
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  frontend:
+    # The runner has the pinned Node, browser, Python environment, and OCI/build caches.
+    runs-on: [self-hosted, linux, x64, support-part3a]
+    timeout-minutes: 30
+    env:
+      UV_OFFLINE: "1"
+      UV_NO_SYNC: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      SUPPORT_LIBRARY_REGISTRY: public.ecr.aws/docker/library
+      SUPPORT_KEYCLOAK_IMAGE: support-m02-keycloak:26.8.2-75b5c435a83b
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate preprovisioned dependencies
+        run: |
+          test "$(node --version)" = v26.7.0
+          test "$(npm --version)" = 11.19.0
+          test -x .venv/bin/python
+          test -x "${SUPPORT_CHROMIUM_PATH:-$HOME/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome}"
+          npm --prefix frontend ci --offline --no-audit --no-fund --cache "$HOME/.npm/part3a"
+      - name: Run locked frontend gates
+        run: |
+          npm --prefix frontend run typecheck
+          npm --prefix frontend run lint
+          npm --prefix frontend run format:check
+          npm --prefix frontend run api:check
+          npm --prefix frontend run test:coverage
+          npm --prefix frontend run build
+      - name: Run isolated browser verification
+        run: .venv/bin/python scripts/isolated_gate.py --compose docker-compose --offline-build --frontend-e2e

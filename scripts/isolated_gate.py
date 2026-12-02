@@ -10,7 +10,7 @@ import socket
 import stat
 import subprocess
 import sys
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from time import monotonic, sleep
@@ -19,13 +19,64 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 
 
+RUNTIME = "support-ai-ffmpeg-deps:7.1.5-deb13-linux-amd64"
+RUNTIME_ID = "sha256:865956c42064facbb53ad4950198edea27d0886d49a566a3e30ff35b2f1c8659"
+LOCK_DIGEST = "1b257b0e0d4d0c3945a470675d87731ffd74b0ebce4d0d119c6a3d0c1f0a1da3"
+CACHE_DIGEST = "67deebaa7493390500694468d2e7324c58616d2914b56e648d28eaf19e1727f2"
+
+
+def cache_fingerprint(cache):
+    digest = sha256()
+    for path in sorted(cache.rglob("*")):
+        name = path.relative_to(cache).as_posix()
+        if path.is_symlink():
+            target = path.resolve(strict=True)
+            if not target.is_relative_to(cache.resolve()):
+                raise ValueError(f"Cache link escapes the verified input: {name}")
+            value = "link:" + str(path.readlink())
+        elif path.is_file():
+            with path.open("rb") as source:
+                value = file_digest(source, "sha256").hexdigest()
+        else:
+            continue
+        digest.update(f"{name}\0{value}\0".encode())
+    return digest.hexdigest()
+
+
+def verify_offline_inputs(root, cache):
+    try:
+        with (root / "uv.lock").open("rb") as lock:
+            locked = file_digest(lock, "sha256").hexdigest()
+        if locked != LOCK_DIGEST:
+            raise ValueError("the dependency lock changed")
+        if not cache.is_dir() or cache_fingerprint(cache) != CACHE_DIGEST:
+            raise ValueError("the reviewed Python cache is absent or altered")
+        runtime = subprocess.check_output(
+            [
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                "{{.Id}} {{.Os}}/{{.Architecture}}",
+                RUNTIME,
+            ],
+            text=True,
+            timeout=10,
+        ).strip()
+        if runtime != f"{RUNTIME_ID} linux/amd64":
+            raise ValueError("the local FFmpeg dependency image has a different identity")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"Offline build input preflight failed: {error}") from error
+    return {"ffmpeg_image": RUNTIME_ID, "uv_cache": CACHE_DIGEST, "uv_lock": LOCK_DIGEST}
+
+
 def edge_port():
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         return listener.getsockname()[1]
 
 
-def configure(directory, project):
+def configure(directory, project, *, frontend=False):
     environment = {
         "COMPOSE_PROJECT_NAME": project,
         "SUPPORT_TEST_PROJECT": project,
@@ -65,8 +116,15 @@ def configure(directory, project):
         file.chmod(0o444)
         environment[f"SUPPORT_STORAGE_{name}_FILE"] = str(file)
     realm = json.loads((ROOT / "deploy/support-realm.json").read_text())
-    for index in (1, 2):
-        name = f"synthetic-burst-{index}"
+    if frontend:
+        realm["accessTokenLifespan"] = 35
+    names = [f"synthetic-burst-{index}" for index in (1, 2)]
+    if frontend:
+        names.extend(
+            f"synthetic-ui-{role}"
+            for role in ("lead", "agent", "support", "outsider", "auditor", "disabled")
+        )
+    for name in names:
         realm["users"].append(
             {
                 "id": str(uuid4()),
@@ -321,7 +379,7 @@ def preflight_acquisitions(compose, env, project, *, offline, cached_runtime):
     )
 
 
-def write_candidate_fingerprint(directory, fixture):
+def write_candidate_fingerprint(directory, fixture, *, frontend=False):
     roots = ("src", "tests", "scripts", "deploy", "migrations")
     files = [
         path
@@ -336,6 +394,8 @@ def write_candidate_fingerprint(directory, fixture):
         ROOT / name
         for name in (
             "Dockerfile",
+            ".dockerignore",
+            "alembic.ini",
             "Makefile",
             ".github/workflows/verify.yml",
             "pyproject.toml",
@@ -346,6 +406,14 @@ def write_candidate_fingerprint(directory, fixture):
             "compose.gapgpt-live.yaml",
         )
     )
+    if frontend:
+        files.extend(
+            ROOT / name
+            for name in ("compose.frontend.yaml", ".github/workflows/part3a-frontend.yml")
+        )
+        for folder in ("src", "e2e", "dist", "scripts"):
+            files.extend(path for path in (ROOT / "frontend" / folder).rglob("*") if path.is_file())
+        files.extend(path for path in (ROOT / "frontend").iterdir() if path.is_file())
     hashes = {}
     for path in sorted(files):
         with path.open("rb") as source:
@@ -370,6 +438,44 @@ def write_candidate_fingerprint(directory, fixture):
     )
 
 
+def write_runtime_fingerprint(directory, compose, env, frontend):
+    images = subprocess.check_output(
+        [*compose, "--profile", "pipeline", "--profile", "migration", "config", "--images"],
+        cwd=ROOT,
+        env=env,
+        text=True,
+        timeout=20,
+    ).splitlines()
+    runtime = {
+        "compose": subprocess.check_output([*compose, "version", "--short"], text=True).strip(),
+        "images": {
+            image: subprocess.check_output(
+                [
+                    "docker",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Id}} {{.Os}}/{{.Architecture}}",
+                    image,
+                ],
+                text=True,
+                timeout=10,
+            ).strip()
+            for image in sorted(set(images))
+        },
+    }
+    if frontend:
+        chromium = env.get("SUPPORT_CHROMIUM_PATH") or str(
+            Path.home() / ".cache/ms-playwright/chromium-1234/chrome-linux64/chrome"
+        )
+        runtime["browser"] = {
+            "chromium": subprocess.check_output([chromium, "--version"], text=True).strip(),
+            "node": subprocess.check_output(["node", "--version"], text=True).strip(),
+            "npm": subprocess.check_output(["npm", "--version"], text=True).strip(),
+        }
+    (directory / "runtime.json").write_text(json.dumps(runtime, indent=2, sort_keys=True) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compose", default="docker compose")
@@ -384,6 +490,11 @@ def main():
     )
     selection.add_argument(
         "--live-ai", action="store_true", help="Opt in to the isolated paid synthetic check."
+    )
+    selection.add_argument(
+        "--frontend-e2e",
+        action="store_true",
+        help="Verify the built SPA against isolated services.",
     )
     parser.add_argument(
         "--offline-build", action="store_true", help="Disable networking for image build steps."
@@ -406,15 +517,24 @@ def main():
         parser.error(
             "--live-ai requires a synthetic --audio and --gapgpt-key-file and tears down the stack."
         )
-    if args.cached_runtime_image and (not args.offline_build or not (args.focus or args.live_ai)):
-        parser.error("--cached-runtime-image requires --offline-build and --focus or --live-ai.")
+    if args.cached_runtime_image and (
+        not args.offline_build or not (args.focus or args.live_ai or args.frontend_e2e)
+    ):
+        parser.error("--cached-runtime-image requires --offline-build and a focused gate.")
     if args.allow_infrastructure_acquisition and (args.live_ai or args.offline_build):
         parser.error("--allow-infrastructure-acquisition requires a non-paid, non-offline run.")
+    if args.frontend_e2e and args.allow_infrastructure_acquisition:
+        parser.error("The frontend browser gate requires preprovisioned dependencies.")
+    if args.frontend_e2e and any(
+        not (ROOT / name).is_file()
+        for name in ("frontend/dist/index.html", "frontend/node_modules/.bin/playwright")
+    ):
+        parser.error("The frontend browser gate requires the locked install and a local SPA build.")
     project = f"support-test-{secrets.token_hex(8)}"
     assert re.fullmatch(r"support-test-[0-9a-f]{16}", project)
     directory = ROOT / "artifacts" / project
     directory.mkdir(mode=0o700, parents=True)
-    values, envfile, override = configure(directory, project)
+    values, envfile, override = configure(directory, project, frontend=args.frontend_e2e)
     compose = shlex.split(args.compose) + [
         "--env-file",
         str(envfile),
@@ -425,6 +545,8 @@ def main():
         "-p",
         project,
     ]
+    if args.frontend_e2e:
+        compose.extend(["-f", str(ROOT / "compose.frontend.yaml")])
     if args.offline_build:
         offline_build(directory, compose, args.cached_runtime_image)
     coverage_directory = coverage_setup(directory, compose) if args.coverage else None
@@ -443,6 +565,8 @@ def main():
             "COMPOSE": shlex.join(compose),
         }
     )
+    if args.frontend_e2e:
+        env["SUPPORT_FRONTEND_ARTIFACTS"] = str(directory / "browser")
     runtime = None
     if args.live_ai:
         try:
@@ -477,7 +601,19 @@ def main():
                 offline=args.offline_build,
                 cached_runtime=args.cached_runtime_image,
             )
-        write_candidate_fingerprint(directory, args.audio if args.live_ai else None)
+        canonical = args.offline_build and not args.cached_runtime_image
+        if canonical:
+            cache = Path(
+                env.get(
+                    "SUPPORT_OFFLINE_UV_CACHE",
+                    str(ROOT / "artifacts/part3a/independent-uv-runtime.cCYQR9"),
+                )
+            ).resolve()
+            inputs = verify_offline_inputs(ROOT, cache)
+            (directory / "offline-inputs.json").write_text(json.dumps(inputs, indent=2))
+        write_candidate_fingerprint(
+            directory, args.audio if args.live_ai else None, frontend=args.frontend_e2e
+        )
         if runtime is not None:
             with (directory / "runner.log").open("w") as log:
                 runner = subprocess.Popen(
@@ -493,7 +629,37 @@ def main():
                     stderr=subprocess.STDOUT,
                 )
             check_runner(runner, runtime)
-        run("make", "build", "up", "STACK=infra")
+        if canonical:
+            registry = env.get("SUPPORT_LIBRARY_REGISTRY", "docker.io/library")
+            base = (
+                f"{registry}/python:3.12.16-slim-trixie@"
+                "sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
+            )
+            run(
+                "docker",
+                "buildx",
+                "build",
+                "--load",
+                "--pull=false",
+                "--network",
+                "none",
+                "--target",
+                "offline",
+                "--build-context",
+                f"part3a_uv_cache={cache}",
+                "--build-arg",
+                f"PYTHON_IMAGE={base}",
+                "--build-arg",
+                f"OFFLINE_RUNTIME_IMAGE={RUNTIME}",
+                "-t",
+                f"support-ai-{project}:local",
+                ".",
+            )
+            run("make", "up", "STACK=infra")
+        else:
+            run("make", "build", "up", "STACK=infra")
+        if canonical:
+            write_runtime_fingerprint(directory, compose, env, args.frontend_e2e)
         run("make", "migrate")
         if args.live_ai:
             # Seed synthetic identities in a one-off container. The serving API
@@ -516,7 +682,19 @@ def main():
         run("make", "health")
         if not args.live_ai:
             run("make", "smoke-test", f"PYTEST_ARGS={options}")
-        if args.live_ai or args.focus:
+        if args.frontend_e2e:
+            run("make", "up", "STACK=pipeline")
+            run(
+                sys.executable,
+                "-m",
+                "pytest",
+                "--tb=short",
+                "-x",
+                "--require-no-skips",
+                "tests/integration/frontend_seed.py",
+            )
+            run("npm", "--prefix", "frontend", "run", "test:e2e")
+        elif args.live_ai or args.focus:
             nodes = ["tests/integration/live_ai_check.py"] if args.live_ai else args.focus
             run(sys.executable, "-m", "pytest", "--tb=short", "-x", "--require-no-skips", *nodes)
         elif coverage_directory is not None:

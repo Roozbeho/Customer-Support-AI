@@ -13,10 +13,13 @@
       "directAccessGrantsEnabled": false,
       "redirectUris": [
         "${SUPPORT_ORIGIN}/docs/oauth2-redirect",
+        "${SUPPORT_ORIGIN}/auth/callback",
         "https://oauth.pstmn.io/v1/callback"
       ],
+      "webOrigins": ["${SUPPORT_ORIGIN}"],
       "attributes": {
-        "pkce.code.challenge.method": "S256"
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${SUPPORT_ORIGIN}/signed-out"
       },
       "protocolMappers": [
         {
