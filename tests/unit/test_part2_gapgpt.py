@@ -237,9 +237,9 @@ def test_global_budget_survives_new_instances_and_races(tmp_path):
             return None
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        reserved = list(pool.map(reserve, range(12)))
-    assert sorted(item for item in reserved if item is not None) == [1, 2, 3]
-    assert len(file.read_text().splitlines()) == 3
+        reserved = list(pool.map(reserve, range(30)))
+    assert sorted(item for item in reserved if item is not None) == list(range(1, 24))
+    assert len(file.read_text().splitlines()) == 23
     Ledger(file).settle(1, "failed", code="gapgpt_timeout")
     with pytest.raises(GatewayError, match="exhausted"):
         Ledger(file).reserve("new-stack")

@@ -22,7 +22,7 @@ from support_ai.persistence.schema_v1 import (
 )
 from support_ai.workflow import ACTIVE, Lease, _time
 
-MAX_LIVE_ATTEMPTS = 3
+MAX_LIVE_ATTEMPTS = 23
 MAX_LEDGER_BYTES = 16_384
 # Approved independently of the launcher and the operator-selected path.
 APPROVED_SYNTHETIC_SHA256 = "9e004d3cfe0fa3e100f8204ffe53e57aa44361596a9a00816cb3b67f68d91290"

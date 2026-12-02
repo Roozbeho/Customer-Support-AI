@@ -81,13 +81,17 @@ The user confirmed both downloads. The documented SHA-256 command passed for bot
 Record GPU total/free memory and process memory where possible, actual runtime/precision/revision and fallback reasons. Distinguish PyTorch allocator statistics from total VRAM. Use a short synthetic or non-sensitive utterance; no claimed WER/accuracy from tiny smoke tests.
 
 ## Live API budget ledger
-The original cap was two attempts across all sessions. The user authorized one additional attempt for the reviewed candidate using the same approved synthetic fixture. Count failed or uncertain attempts against the cap. The preserved host ledger confirms **three reservations and three settled attempts**. The current budget is exhausted.
+The original cap was two attempts across all sessions. The user authorized one additional attempt for the reviewed candidate using the same approved synthetic fixture. Count failed or uncertain attempts against the cap. The preserved host ledger confirms **three reservations and three settled attempts**. That authorization was exhausted. On November 30, 2026, the user approved 20 additional paid requests for isolated synthetic testing, raising the cumulative limit to 23 on the same ledger.
 
 | Attempt | Fixture and requested model | Result | Evidence |
 |---|---|---|---|
 | 1 | `shipping_support_v2.wav`, pinned fixture digest above, `qwen3.6-35b-a3b` | HTTP 200, `gapgpt_incomplete`. The original check grouped a malformed choice and any missing or non-`stop` finish reason under that code. Exact termination reason, token usage and request latency were not recorded. No retry. | Host ledger and `artifacts/part2-live-ai-seed-fix.log`. |
 | 2 | Same fixture digest and model, prompt `persian-extractive-v2`, `max_tokens=8192` | HTTP 200, finish `stop`, valid final JSON and grounded projection. 399 input tokens, 3,045 output tokens and 2,918 reasoning tokens. Separate reasoning present. No parsing, schema or grounding errors. | Host ledger, `artifacts/part2-live-ai-final-attempt.log` and `artifacts/part2-live-ai-final-observations.log`. |
 | 3 | Same pinned fixture and exact model, reviewed transport and run bindings | HTTP 200, finish `stop`, grounded extraction and summary, 26.367 s. 399 input tokens, 3,111 output tokens and 2,974 reasoning tokens. Separate reasoning and final content present. | Host ledger and `artifacts/part2-reviewed-live-attempt-3-recheck.log`. |
+
+| 4 | Same pinned fixture and model, cumulative cap 23 | HTTP 200, finish `stop`, 29.553 s. The E2E test verified a grounded persisted summary, one shared response and one ticket after review. 19 attempts remain. | Host ledger and `artifacts/part2-live-attempt-4-cached.log`. |
+
+On November 30, 2026, the offline canonical image build stopped before reservation because the Debian snapshot could not resolve and FFmpeg was unavailable. The explicit cached-runtime live launcher reused the reviewed image with a current source overlay and isolated project `support-test-7254c9153644aaee`. The live test passed in 73.68 seconds. Focused offline pytest passed 51 tests with zero skips. Ruff lint, Ruff format, mypy and diff checking passed. The canonical build for this change remains unverified.
 
 The first launcher invocation stopped at the synthetic seed guard with an empty paid ledger. The launcher now sets mock mode only in the one-off seed container. The serving API and workers retain the real binding. The state directory was tightened to mode `0700`. The key file was already mode `0640`. Key contents were not inspected by the operator.
 
@@ -122,9 +126,11 @@ A07 and A12 passed on the reviewed candidate after explicit authorization. The f
 
 The live run persisted CUDA FP16 Taraneh, independent CUDA INT4 NF4 logistics classification, one shared grounded extraction and summary, and exactly one ticket after review. The summary survived approval, and PostgreSQL reached `COMPLETED`. All three authorized attempts are spent. Operational customer export and real automatic routing remain withheld.
 
+On November 30, 2026, a reported launcher startup again stopped at a Taraneh first-shard digest mismatch. An independent `sha256sum` of Hub blob `4e2ad652cd0828571e73d77215019340bb17377c43bece557d122acba438294e` matched the pinned SHA-256 `19cf9ebd66d7307ab04fd766bd7bc706830919a109911f2234809563539d9747`. At recheck the pinned snapshot linked to a repo-local blob with the latter filename. On HEAD `9daaabb` with existing worktree edits, `scripts/local_ml_runner.sh --hub /home/roozbeh/.cache/huggingface/hub --verify-assets` exited 0. The same launcher with `--project-dir /run/user/1000/support-ai/synthetic --worker-gid 1000 --gpu-index 0` created the expected listening Unix socket with mode 0660 and exited 0 on SIGTERM. The original mismatch remains unexplained. No downloads, inference or paid requests occurred.
+
 ## Repository map and next action
 
-Use the [repository map](repository-map.md) and [final verification report](final-verification-report.md) for handoff. All three GapGPT attempts are spent. Part 2 is ready for Part 3 handoff using these verified interfaces. Reuse valid verification evidence and obtain separate authorization before any future paid replay.
+Use the [repository map](repository-map.md) and [final verification report](final-verification-report.md) for handoff. Part 2 is ready for Part 3 handoff using these verified interfaces. Reuse valid verification evidence and check the cumulative ledger before any paid replay.
 
 ## Verification evidence index (append concise rows)
 | Gate/test ID | Exact command / exit / counts | Candidate identity + relevant input/config/runtime/asset revision | Evidence path | Valid / invalidated / blocked; reason |

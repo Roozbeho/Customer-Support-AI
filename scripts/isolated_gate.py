@@ -394,7 +394,7 @@ def main():
         help="Allow the existing pinned CPU-only infrastructure build on a cold CI runner.",
     )
     parser.add_argument(
-        "--cached-runtime-image", help="Reuse a local CPU runtime for focused checks."
+        "--cached-runtime-image", help="Reuse a local runtime for focused or live checks."
     )
     parser.add_argument("--audio", type=Path)
     parser.add_argument("--gapgpt-key-file", type=Path)
@@ -406,8 +406,8 @@ def main():
         parser.error(
             "--live-ai requires a synthetic --audio and --gapgpt-key-file and tears down the stack."
         )
-    if args.cached_runtime_image and (not args.offline_build or not args.focus):
-        parser.error("--cached-runtime-image requires --offline-build and --focus.")
+    if args.cached_runtime_image and (not args.offline_build or not (args.focus or args.live_ai)):
+        parser.error("--cached-runtime-image requires --offline-build and --focus or --live-ai.")
     if args.allow_infrastructure_acquisition and (args.live_ai or args.offline_build):
         parser.error("--allow-infrastructure-acquisition requires a non-paid, non-offline run.")
     project = f"support-test-{secrets.token_hex(8)}"

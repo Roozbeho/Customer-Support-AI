@@ -12,7 +12,8 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
-        "${SUPPORT_ORIGIN}/docs/oauth2-redirect"
+        "${SUPPORT_ORIGIN}/docs/oauth2-redirect",
+        "https://oauth.pstmn.io/v1/callback"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256"
