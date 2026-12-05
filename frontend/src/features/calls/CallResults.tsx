@@ -1,9 +1,11 @@
+import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Descriptions, Empty, Tag } from "antd";
 import { lazy, Suspense, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { historyPath, type HistoryResponse } from "../../api/history";
 import type { components } from "../../api/generated";
 import { endpoint, useApiQuery } from "../../api/queries";
+import { useAccess, useSession } from "../../auth/SessionContext";
 import { QueryState } from "../../components/Page";
 import { Paged } from "../../components/Paged";
 import { digits } from "../../i18n/display";
@@ -61,6 +63,13 @@ const outcomes: Record<string, string> = {
   no_complaint: "بدون شکایت",
   unknown: "نامشخص",
   insufficient_information: "اطلاعات ناکافی",
+};
+const summaryMessages = {
+  pending: "در انتظار خلاصه‌سازی تماس",
+  no_speech: "گفتاری برای خلاصه‌سازی یافت نشد",
+  withheld: "ارسال متن این تماس برای خلاصه‌سازی مجاز نیست",
+  failed: "خلاصه‌سازی این تماس انجام نشد",
+  unavailable: "خلاصهٔ این پردازش موجود نیست",
 };
 
 export function timestamp(milliseconds: number) {
@@ -162,15 +171,62 @@ export default function CallResults({
     { call_id: callId },
     { job_id: jobId, start_segment_id: start },
   );
-  const prediction = useApiQuery<Predictions>(
-    endpoint(`/api/v1/calls/${callId}/predictions`, { job_id: jobId }),
-    !polling,
-  );
+  const { scope } = useAccess();
+  const { api } = useSession();
+  const predictionPath = endpoint(`/api/v1/calls/${callId}/predictions`, {
+    job_id: jobId,
+  });
+  const prediction = useQuery({
+    queryKey: [scope, predictionPath, polling ? "active" : "settled"],
+    queryFn: ({ signal }) => api<Predictions>(predictionPath, { signal }),
+    refetchInterval: (query) =>
+      polling
+        ? Math.min(30_000, 3_000 * 2 ** query.state.fetchFailureCount)
+        : false,
+  });
   function seekTo(time: number) {
     setSeek({ target: time, revision: (seek?.revision ?? 0) + 1 });
   }
   return (
     <>
+      <Card>
+        <h2>خلاصهٔ تماس</h2>
+        <QueryState {...prediction}>
+          {(result) =>
+            result.summary ? (
+              <>
+                <ul>
+                  {result.summary.highlights.map((text) => (
+                    <li key={text} dir="auto">
+                      {text}
+                    </li>
+                  ))}
+                </ul>
+                <details>
+                  <summary>مشخصات خلاصه‌سازی</summary>
+                  <Provenance artifact={result.summary.artifact} />
+                  {result.summary.prompt_version && (
+                    <p>
+                      نسخهٔ دستور مدل <bdi>{result.summary.prompt_version}</bdi>
+                    </p>
+                  )}
+                </details>
+              </>
+            ) : (
+              <p role="status">
+                {
+                  summaryMessages[
+                    result.summary_status &&
+                    result.summary_status !== "available"
+                      ? result.summary_status
+                      : "unavailable"
+                  ]
+                }
+              </p>
+            )
+          }
+        </QueryState>
+      </Card>
       <div className="detail-grid">
         <div className="page-stack">
           <Suspense

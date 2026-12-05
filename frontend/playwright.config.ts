@@ -9,6 +9,9 @@ if (!baseURL || !/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL)) {
 
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: process.env.SUPPORT_LIVE_AI_BROWSER_RESULT
+    ? []
+    : ["**/live-summary.spec.ts"],
   outputDir: process.env.SUPPORT_FRONTEND_ARTIFACTS ?? "test-results",
   workers: 1,
   use: {

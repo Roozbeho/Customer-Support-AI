@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import Integer, Select, insert, select, type_coerce
+from sqlalchemy import Integer, Select, and_, insert, select, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_ai.auth import CurrentPrincipal
@@ -35,6 +35,7 @@ from support_ai.persistence.schema_v1 import (
     transcripts,
 )
 from support_ai.support_views import complaint_query, get_transcripts, missing, one
+from support_ai.workflow import ACTIVE, WORK_PENDING
 
 router = APIRouter(prefix="/api/v1", tags=["original evidence"])
 
@@ -134,12 +135,22 @@ class AlignmentView(BaseModel):
     runtime: RuntimeInfo | None = None
 
 
+class CallSummaryView(BaseModel):
+    highlights: list[str]
+    prompt_version: str | None
+    artifact: ArtifactInfo
+
+
 class RunPredictions(BaseModel):
     job_id: UUID
     transcript_id: UUID | None
     policy_id: UUID
     synthetic: bool
     classification: ClassificationView | None = None
+    summary_status: Literal[
+        "pending", "available", "no_speech", "withheld", "failed", "unavailable"
+    ] = "unavailable"
+    summary: CallSummaryView | None = None
     alignment_id: UUID | None = None
     alignment: list[AlignmentView] = Field(default_factory=list)
     route_reason: str | None = None
@@ -197,9 +208,61 @@ async def _run(session: AsyncSession, call_id: UUID, job_id: UUID) -> Any:
     return await one(
         session,
         select(
-            processing_jobs.c.id, processing_jobs.c.policy_id, processing_jobs.c.pipeline_version
+            processing_jobs.c.id,
+            processing_jobs.c.policy_id,
+            processing_jobs.c.pipeline_version,
+            processing_jobs.c.state,
         ).where(processing_jobs.c.call_id == call_id, processing_jobs.c.id == job_id),
     )
+
+
+async def _call_summary(session: AsyncSession, output: RunPredictions, job_state: str) -> None:
+    stage = processing_stages.c
+    artifact = processing_artifacts.c
+    row = (
+        (
+            await session.execute(
+                select(stage.state, stage.error_code, artifact.body, *artifact_columns())
+                .select_from(
+                    processing_stages.outerjoin(
+                        processing_artifacts,
+                        and_(artifact.stage_id == stage.id, artifact.kind == "summarize"),
+                    )
+                )
+                .where(stage.job_id == output.job_id, stage.name == "summarize")
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return
+    body = row["body"] or {}
+    highlights = body.get("highlights")
+    if (
+        row["state"] == "SUCCEEDED"
+        and output.transcript_id is not None
+        and body.get("transcript_id") == str(output.transcript_id)
+        and highlights
+    ):
+        provider = row["provenance"].get("provider") or {}
+        output.summary = CallSummaryView(
+            highlights=[item["text"] for item in highlights],
+            prompt_version=provider.get("prompt_version"),
+            artifact=artifact_info(row, None),
+        )
+        output.summary_status = "available"
+    elif row["error_code"] == "no_speech":
+        output.summary_status = "no_speech"
+    elif row["error_code"] == "gapgpt_export_not_approved":
+        output.summary_status = "withheld"
+    elif row["state"] == "FAILED" or row["error_code"] in (
+        "summary_incomplete",
+        "failed_dependency",
+    ):
+        output.summary_status = "failed"
+    elif row["state"] in ("PENDING", *WORK_PENDING) and job_state in ACTIVE:
+        output.summary_status = "pending"
 
 
 async def selected_transcript(
@@ -309,6 +372,7 @@ async def call_predictions(
             policy_id=run["policy_id"],
             synthetic=run["pipeline_version"] != "real-v1",
         )
+        await _call_summary(session, output, run["state"])
         if transcript_id is None:
             return output
         prediction = (

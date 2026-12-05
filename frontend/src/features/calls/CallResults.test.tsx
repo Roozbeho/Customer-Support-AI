@@ -84,7 +84,17 @@ const prediction = {
     },
   ],
 };
-function setup({ otherRun = false, partial = false, polling = false } = {}) {
+function setup({
+  otherRun = false,
+  partial = false,
+  polling = false,
+  summaryStatus = polling ? "pending" : "unavailable",
+}: {
+  otherRun?: boolean;
+  partial?: boolean;
+  polling?: boolean;
+  summaryStatus?: string;
+} = {}) {
   const view = renderWorkspace(
     <CallResults callId="call" jobId="run" polling={polling} />,
     "/calls/call?job=run&complaint=c1",
@@ -114,9 +124,19 @@ function setup({ otherRun = false, partial = false, polling = false } = {}) {
       return { transcript, items: transcript.segments, next_cursor: "second" };
     }
     if (path.includes("/predictions?"))
-      return partial
-        ? { ...prediction, classification: null, alignment: [] }
-        : prediction;
+      return {
+        ...prediction,
+        ...(partial && { classification: null, alignment: [] }),
+        summary_status: summaryStatus,
+        summary:
+          summaryStatus === "available"
+            ? {
+                highlights: ["تماس برای تأیید تحویل بود"],
+                prompt_version: "persian-extractive-v3",
+                artifact,
+              }
+            : null,
+      };
     if (path.includes("/complaints?"))
       return {
         items: [
@@ -179,12 +199,32 @@ it("exposes missing persisted results without requesting evidence for a foreign 
   );
 });
 
-it("defers terminal artifacts while the run is processing", async () => {
+it("loads summary status while deferring transcript and complaint history", async () => {
   const view = setup({ polling: true });
   expect(
     await screen.findByRole("heading", { name: "صدای ضبط‌شده" }),
   ).toBeVisible();
-  expect(view.api).not.toHaveBeenCalled();
+  expect(await screen.findByText("در انتظار خلاصه‌سازی تماس")).toBeVisible();
+  expect(view.api.mock.calls.map(([path]) => path)).toEqual([
+    "/api/v1/calls/call/predictions?job_id=run",
+  ]);
+});
+
+it("renders the call summary independently of complaint data", async () => {
+  setup({ polling: true, summaryStatus: "available" });
+  expect(
+    await screen.findByRole("heading", { name: "خلاصهٔ تماس" }),
+  ).toBeVisible();
+  expect(await screen.findByText("تماس برای تأیید تحویل بود")).toBeVisible();
+});
+
+it.each([
+  ["no_speech", "گفتاری برای خلاصه‌سازی یافت نشد"],
+  ["withheld", "ارسال متن این تماس برای خلاصه‌سازی مجاز نیست"],
+  ["failed", "خلاصه‌سازی این تماس انجام نشد"],
+])("renders the %s summary state", async (summaryStatus, message) => {
+  setup({ summaryStatus, partial: true });
+  expect(await screen.findByText(message)).toBeVisible();
 });
 
 it("pages the selected transcript, returns to the first page, and opens an exact evidence segment", async () => {

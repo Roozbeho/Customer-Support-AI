@@ -452,6 +452,7 @@ def _new_run(
     correlation: str,
     cap: int,
     mock: bool,
+    gapgpt_customer_export: bool,
 ) -> ReprocessResult:
     if row["state"] in (*ACTIVE, "NEEDS_REVIEW"):
         raise ApiError(409, "active_run", "The call already has an active run.")
@@ -489,6 +490,7 @@ def _new_run(
         run_number=row["run_number"] + 1,
         parent_job_id=row["id"],
         mock=mock,
+        gapgpt_customer_export=gapgpt_customer_export,
     )
     return ReprocessResult(call_id=row["call_id"], job_id=job, parent_job_id=row["id"])
 
@@ -522,6 +524,7 @@ async def reprocess(
             request.state.request_id,
             request.app.state.settings.pending_work_cap,
             request.app.state.settings.mock_providers,
+            request.app.state.settings.gapgpt_customer_export,
         ),
     )
     response.headers["Location"] = f"/api/v1/jobs/{result.job_id}"

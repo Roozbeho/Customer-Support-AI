@@ -198,15 +198,22 @@ class SummaryItem(Model):
     evidence: tuple[Evidence, ...] = Field(min_length=1, max_length=20)
 
 
+class CallHighlight(Model):
+    text: Annotated[str, Field(min_length=3, max_length=500)]
+    evidence: Evidence
+
+
 class Summary(Model):
     transcript_id: UUID
     items: tuple[SummaryItem, ...]
     provenance: Provenance
+    highlights: tuple[CallHighlight, ...] = Field(default=(), max_length=5)
 
     def valid_for(self, original: Transcript, extraction: Extraction) -> bool:
         expected = {
             item.extraction_id: item.evidence for item in extraction.grounded_candidates(original)
         }
+        segments = {segment.id: segment.text for segment in original.segments}
         return (
             self.transcript_id == original.id == extraction.transcript_id
             and len(self.items) == len(expected)
@@ -216,6 +223,14 @@ class Summary(Model):
                 and set(item.evidence) <= set(expected[item.extraction_id])
                 and all(ref.valid_for(original) for ref in item.evidence)
                 for item in self.items
+            )
+            and all(
+                highlight.evidence.valid_for(original)
+                and highlight.text
+                == segments[highlight.evidence.segment_id][
+                    highlight.evidence.start : highlight.evidence.end
+                ]
+                for highlight in self.highlights
             )
         )
 

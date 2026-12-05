@@ -1125,6 +1125,14 @@ export interface components {
        */
       source_id: string;
     };
+    /** CallSummaryView */
+    CallSummaryView: {
+      artifact: components["schemas"]["ArtifactInfo"];
+      /** Highlights */
+      highlights: string[];
+      /** Prompt Version */
+      prompt_version: string | null;
+    };
     /** ChangeUser */
     ChangeUser: {
       /**
@@ -2061,6 +2069,19 @@ export interface components {
       policy_id: string;
       /** Route Reason */
       route_reason?: string | null;
+      summary?: components["schemas"]["CallSummaryView"] | null;
+      /**
+       * Summary Status
+       * @default unavailable
+       * @enum {string}
+       */
+      summary_status:
+        | "pending"
+        | "available"
+        | "no_speech"
+        | "withheld"
+        | "failed"
+        | "unavailable";
       /** Synthetic */
       synthetic: boolean;
       /** Transcript Id */

@@ -14,12 +14,21 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, Engine, insert, select
 
-from support_ai.gapgpt import MODEL, PROMPT_VERSION, GatewayError, Projected, ResponseDiagnostics
+from support_ai.gapgpt import (
+    MAX_CUSTOMER_WINDOWS,
+    MAX_WINDOWS,
+    MODEL,
+    PROMPT_VERSION,
+    GatewayError,
+    Projected,
+    ResponseDiagnostics,
+)
 from support_ai.persistence.schema_v1 import (
     processing_artifacts,
     processing_jobs,
     processing_stages,
 )
+from support_ai.runs import CUSTOMER_REAL_BINDINGS
 from support_ai.workflow import ACTIVE, Lease, _time
 
 MAX_LIVE_ATTEMPTS = 23
@@ -146,9 +155,13 @@ class Ledger:
             raise GatewayError("gapgpt_ledger_unavailable") from None
 
 
-def _assert_fence(db: Connection, lease: Lease) -> None:
+def _assert_fence(db: Connection, lease: Lease) -> bool:
     job = db.execute(
-        select(processing_jobs.c.state, processing_jobs.c.pipeline_version)
+        select(
+            processing_jobs.c.state,
+            processing_jobs.c.pipeline_version,
+            processing_jobs.c.provider_bindings,
+        )
         .where(processing_jobs.c.id == lease.event.job_id)
         .with_for_update()
     ).one()
@@ -171,6 +184,7 @@ def _assert_fence(db: Connection, lease: Lease) -> None:
         or stage.lease_expires_at <= _time(db)
     ):
         raise GatewayError("gapgpt_fence_lost")
+    return bool(job.provider_bindings == CUSTOMER_REAL_BINDINGS)
 
 
 def assert_dispatch_authority(engine: Engine, lease: Lease) -> None:
@@ -187,26 +201,34 @@ def _read(db: Connection, lease: Lease, kind: str) -> Any:
     )
 
 
-def _append(db: Connection, lease: Lease, kind: str, body: dict[str, object]) -> None:
+def _append(
+    db: Connection, lease: Lease, kind: str, body: dict[str, object], prompt_version: str
+) -> None:
     db.execute(
         insert(processing_artifacts).values(
             stage_id=lease.event.stage_id,
             kind=kind,
             body=body,
             synthetic=False,
-            contract_version="gapgpt-v1",
-            provenance={"model": MODEL, "prompt_version": PROMPT_VERSION},
+            contract_version="gapgpt-v2" if prompt_version == PROMPT_VERSION else "gapgpt-v1",
+            provenance={"model": MODEL, "prompt_version": prompt_version},
         )
     )
 
 
 def reserve(
-    engine: Engine, lease: Lease, window: int, identity: str, ledger: Ledger
+    engine: Engine,
+    lease: Lease,
+    window: int,
+    identity: str,
+    ledger: Ledger | None,
+    prompt_version: str = PROMPT_VERSION,
 ) -> int | Projected:
-    if not 0 <= window < 3:
+    if not 0 <= window < (MAX_WINDOWS if ledger is not None else MAX_CUSTOMER_WINDOWS):
         raise ValueError("window outside dispatch bound")
     with engine.begin() as db:
-        _assert_fence(db, lease)
+        if _assert_fence(db, lease) != (ledger is None):
+            raise GatewayError("gapgpt_binding_drift")
         result = _read(db, lease, f"gapgpt_result_{window}")
         if result is not None:
             if result["identity"] != identity:
@@ -214,19 +236,27 @@ def reserve(
             return Projected.model_validate_json(json.dumps(result["projection"]))
         if _read(db, lease, f"gapgpt_reservation_{window}") is not None:
             raise GatewayError("gapgpt_attempt_already_reserved")
-        prior = db.scalar(
-            select(processing_artifacts.c.id)
-            .where(
-                processing_artifacts.c.stage_id == lease.event.stage_id,
-                processing_artifacts.c.kind.like("gapgpt_reservation_%"),
+        # Operational reservations are durable in PostgreSQL per window. The
+        # host ledger remains scoped to the isolated synthetic test harness.
+        attempt = 1
+        if ledger is not None:
+            prior = db.scalar(
+                select(processing_artifacts.c.id)
+                .where(
+                    processing_artifacts.c.stage_id == lease.event.stage_id,
+                    processing_artifacts.c.kind.like("gapgpt_reservation_%"),
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
-        if prior is not None:
-            raise GatewayError("gapgpt_synthetic_run_cap")
-        attempt = ledger.reserve(identity)
+            if prior is not None:
+                raise GatewayError("gapgpt_synthetic_run_cap")
+            attempt = ledger.reserve(identity)
         _append(
-            db, lease, f"gapgpt_reservation_{window}", {"identity": identity, "attempt": attempt}
+            db,
+            lease,
+            f"gapgpt_reservation_{window}",
+            {"identity": identity, "attempt": attempt},
+            prompt_version,
         )
     return attempt
 
@@ -247,4 +277,5 @@ def record_result(
                 "identity": identity,
                 "projection": result.model_dump(mode="json"),
             },
+            result.summary.provenance.prompt_version or PROMPT_VERSION,
         )

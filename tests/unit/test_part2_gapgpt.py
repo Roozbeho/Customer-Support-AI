@@ -8,7 +8,15 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from support_ai.gapgpt import MAX_RESPONSE_BYTES, MODEL, URL, Client, GatewayError, windows
+from support_ai.gapgpt import (
+    MAX_RESPONSE_BYTES,
+    MODEL,
+    URL,
+    Client,
+    GatewayError,
+    combine_windows,
+    windows,
+)
 from support_ai.gapgpt_state import APPROVED_SYNTHETIC_SHA256, Ledger, LiveGate
 from support_ai.providers import Provenance, Segment, Transcript
 
@@ -40,6 +48,7 @@ def original():
 
 def content():
     return {
+        "highlights": [{"id": "s0", "quote": QUOTE}],
         "complaints": [
             {
                 "evidence": [{"id": "s0", "quote": QUOTE}],
@@ -69,6 +78,51 @@ def completed(body, **overrides):
             **overrides,
         },
     )
+
+
+@pytest.mark.asyncio
+async def test_full_transcript_windows_preserve_payload_and_original_evidence():
+    transcript = original()
+    quote_at_end = "پاسخ نهایی هنوز نرسیده."
+    source_text = transcript.full_text + "آ" * 10_000 + quote_at_end
+    segment = transcript.segments[0].model_copy(update={"text": source_text})
+    transcript = transcript.model_copy(update={"full_text": source_text, "segments": (segment,)})
+    sent = []
+
+    async def send(request):
+        parts = json.loads(json.loads(request.content)["messages"][1]["content"])
+        sent.extend(part["text"] for part in parts)
+        return completed(
+            json.dumps(
+                {
+                    "highlights": [
+                        {"id": part["id"], "quote": quote}
+                        for part in parts
+                        for quote in (QUOTE, quote_at_end)
+                        if quote in part["text"]
+                    ],
+                    "complaints": [],
+                    "uncertain": False,
+                }
+            )
+        )
+
+    client = Client("test-key", transport=httpx.MockTransport(send))
+    try:
+        batches = windows(transcript, full_transcript=True)
+        assert len(batches) == 2
+        results = [
+            await client.generate(transcript, sources, time.monotonic() + 3, lambda: False)
+            for sources in batches
+        ]
+    finally:
+        await client.close()
+    assert "".join(sent) == source_text
+    combined = combine_windows(transcript, results)
+    assert combined.window_count == 2
+    assert combined.summary.valid_for(transcript, combined.extraction)
+    assert [item.text for item in combined.summary.highlights] == [QUOTE, quote_at_end]
+    assert combined.summary.highlights[-1].evidence.start == source_text.index(quote_at_end)
 
 
 @pytest.mark.asyncio
@@ -103,6 +157,7 @@ async def test_single_call_projects_extraction_summary_and_original_offsets(inli
     assert result.disposition == "complete"
     assert result.summary.valid_for(transcript, result.extraction)
     assert result.summary.items[0].text == QUOTE
+    assert result.summary.highlights[0].text == QUOTE
     assert result.input_tokens == 400
     assert result.response_diagnostics is not None
     assert result.response_diagnostics.finish_reason == "stop"
@@ -114,6 +169,39 @@ async def test_single_call_projects_extraction_summary_and_original_offsets(inli
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_spoken_call_without_complaints_keeps_versioned_highlights(legacy):
+    from support_ai.gapgpt import LEGACY_PROMPT_VERSION, PROMPT_VERSION
+
+    transcript = original()
+    payload = content()
+    payload["complaints"] = []
+    version = LEGACY_PROMPT_VERSION if legacy else PROMPT_VERSION
+    if legacy:
+        del payload["highlights"]
+
+    async def send(request):
+        assert ("highlights" in json.loads(request.content)["messages"][0]["content"]) != legacy
+        return completed(json.dumps(payload))
+
+    client = Client("synthetic-test-key", transport=httpx.MockTransport(send))
+    try:
+        result = await client.generate(
+            transcript,
+            windows(transcript, version)[0],
+            time.monotonic() + 3,
+            lambda: False,
+            version,
+        )
+    finally:
+        await client.close()
+    assert not result.extraction.items and not result.summary.items
+    assert result.summary.valid_for(transcript, result.extraction)
+    assert result.summary.provenance.prompt_version == version
+    assert [item.text for item in result.summary.highlights] == ([] if legacy else [QUOTE])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("fault", "expected", "retryable"),
     [
@@ -122,6 +210,8 @@ async def test_single_call_projects_extraction_summary_and_original_offsets(inli
         ("rate", "gapgpt_rate_limit", True),
         ("unknown", "gapgpt_invalid_evidence", False),
         ("invented", "gapgpt_ungrounded_prose", False),
+        ("invented_highlight", "gapgpt_invalid_evidence", False),
+        ("missing_highlights", "gapgpt_invalid_schema", False),
         ("duplicate", "gapgpt_invalid_response", False),
         ("bad_json", "gapgpt_invalid_response", False),
         ("bad_schema", "gapgpt_invalid_schema", False),
@@ -150,6 +240,10 @@ async def test_wrong_or_unbounded_completion_is_rejected_without_retry(fault, ex
             data["complaints"][0]["evidence"][0]["id"] = "s99"
         if fault == "invented":
             data["complaints"][0]["summary"] = "مبلغ دو میلیون تومان بود."
+        if fault == "invented_highlight":
+            data["highlights"][0]["quote"] = "مبلغ دو میلیون تومان بود."
+        if fault == "missing_highlights":
+            del data["highlights"]
         if fault == "duplicate":
             return completed('{"uncertain":true,"uncertain":false,"complaints":[]}')
         if fault == "bad_json":
@@ -497,6 +591,7 @@ def test_extract_settles_named_outcomes_and_rechecks_authority(tmp_path, monkeyp
     from types import SimpleNamespace
 
     from support_ai import real_pipeline
+    from support_ai.runs import REAL_BINDINGS
     from support_ai.workflow import StageError
 
     fixture = tmp_path / "key"
@@ -531,7 +626,7 @@ def test_extract_settles_named_outcomes_and_rechecks_authority(tmp_path, monkeyp
     monkeypatch.setattr(
         real_pipeline,
         "reserve",
-        lambda engine, lease, slot, identity, ledger: ledger.reserve(identity),
+        lambda engine, lease, slot, identity, ledger, version: ledger.reserve(identity),
     )
     monkeypatch.setattr(real_pipeline, "assert_dispatch_authority", dispatch_authority)
     monkeypatch.setattr(real_pipeline, "record_result", lambda *args: calls.append("persisted"))
@@ -539,7 +634,7 @@ def test_extract_settles_named_outcomes_and_rechecks_authority(tmp_path, monkeyp
     args = (
         None,
         None,
-        SimpleNamespace(audio_sha256=APPROVED_SYNTHETIC_SHA256),
+        SimpleNamespace(audio_sha256=APPROVED_SYNTHETIC_SHA256, provider_bindings=REAL_BINDINGS),
         original(),
         time.monotonic() + 2,
         lambda: False,

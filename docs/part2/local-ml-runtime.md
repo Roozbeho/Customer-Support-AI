@@ -33,6 +33,10 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 UV_OFFLINE=1 UV_NO_SYNC=1 \
 
 The text worker is the only service with the key, ledger and internal proxy network. The CONNECT proxy uses the existing pinned Python base with the standard library. It allows the GapGPT hostname on TLS port 443 and leaves TLS verification to the client. Summaries, titles and requested actions must be exact spans within quotes resolved to the original transcript. An uncertain result, unsupported prose or withheld export leads to review. Operational customer transcript export stays withheld pending organization authorization and an approved data policy.
 
+The `persian-extractive-v3` prompt adds one to five evidence-backed excerpts for the whole call, including calls with no complaint. Classification still reads the original transcript independently. The summary stage projects the same persisted GapGPT result that supplies extraction. Silence, withheld export and incomplete summaries have distinct stage outcomes. V2-bound runs retain their original prompt and result contract.
+
+To verify browser upload and summary rendering in the same live run, build the existing SPA with `npm --prefix frontend run build` and add `--live-ai-browser` to the command above. The browser uploads the pinned fixture once. The durable verification reuses that browser-created job and checks its persisted summary, classification and review.
+
 The runner's health RPC and all offline test selections leave the paid budget untouched. The explicit live test asserts a single reservation, a single shared response for extraction and summary, original-transcript evidence, and a real human-review outcome. It verifies zero automatic tickets before synthetic reviewer approval and one ticket after approval. The `--cached-runtime-image` option for focused or live checks is useful when running with network disabled in Docker build steps. It uses an existing CPU runtime and overlays the current source, so the canonical Dockerfile build remains a separate gate. To use the verified local runtime on this host, add `--offline-build --cached-runtime-image support-ai-support-test-a2f971fa78da3ea7:local` to the command above.
 
 ## Reviewed runtime profile and rollout
@@ -48,3 +52,11 @@ The live launcher checks the file against the independently pinned approved synt
 The launcher saves `candidate.json` with source, deployment, test and runtime package fingerprints. Use the image ID in the corresponding log alongside that file. The reviewed real end-to-end test passed after the user authorized one additional request for the same pinned fixture. The user subsequently authorized 20 additional requests for the approved synthetic fixture. The cumulative cap is 23, including the original three reservations on the same host ledger. See the [attempt ledger](08-progress-and-handoff.md#live-api-budget-ledger) for current usage and the [verification report](final-verification-report.md) for measured results.
 
 Local verification checks for existing infrastructure images and build cache. The hosted regression workflow explicitly permits acquisition of the pinned CPU-only infrastructure on its cold runner. That option is incompatible with paid verification and offline builds.
+
+## Company-authorized customer summaries
+
+For a real deployment approved to export full transcript text, add `-f compose.gapgpt-customer.yaml` after `compose.local-ml.yaml` in the existing Compose invocation. Set `SUPPORT_GAPGPT_KEY_FILE` to the approved private key file. The API marks new and reprocessed runs with the operational export binding. The worker must also have export enabled at dispatch. The text worker alone receives the key and reaches the TLS allowlist proxy. The GPU runner keeps its existing socket and configuration.
+
+Deploy compatible workers before enabling intake on the updated API. Retain the same project and storage. The existing active runs keep their original binding. For rollback, disable customer export at the API first and drain operational runs on compatible workers before removing the overlay. Previously saved results and historical stage outcomes remain readable.
+
+Operational dispatch reserves each window in PostgreSQL. There is no cumulative request quota for customer runs. Input and response size, execution time, and window counts remain bounded. Each confirmed result is reusable after redelivery. A reservation without a persisted result is treated as an uncertain send and is never silently repeated. Existing resource permissions govern the saved summaries and evidence.

@@ -26,6 +26,7 @@
 | U20 | S3-compatible storage replacement and qualification | M2 storage and downstream gates | Live gate required. No further provider decision unless it fails. | The user conditionally authorized SeaweedFS in place of MinIO and ruled out the unmaintained Community pin and proprietary licensing. Qualify SeaweedFS 4.55 with the complete live suite. If the gate remains unmet, evaluate Garage then Ceph RGW before requesting a replacement decision. | [Storage ADR](architecture-decisions.md#adr-004--private-s3-storage-on-seaweedfs) |
 | U21 | Explicit approval of the saved revised Part 1 plan | Application implementation | Yes before M1 | Resolved. The user explicitly authorized implementation of revision `32a8266` on November 27, 2026. | [Revised plan](implementation-plan.md) |
 | U22 | Remote repository and CI runner access | Observing remote CI | No for local work. Required for remote CI evidence. | Deliver a pinned workflow and run equivalent gates on the authorized Docker runner. Record remote execution as unobserved until available. | M14 and final verification |
+| U23 | Retention and deletion review for full customer transcripts processed by GapGPT | Operational summarization | User confirmed | On December 5, 2026 the user confirmed company export authorization and retention review, removed the cumulative request budget cap, and directed implementation. No new local retention period was supplied. | [Operational summary plan](part3a/implementation-plan.md#approved-gapgpt-summaries-for-all-uploads) |
 
 ## Additional questions template
 

@@ -38,7 +38,7 @@ from support_ai.providers import (
     normalize_persian,
 )
 from support_ai.real_pipeline import Runtime, execute
-from support_ai.runs import REAL
+from support_ai.runs import CUSTOMER_REAL_BINDINGS, REAL, REAL_BINDINGS
 from support_ai.ticket_effects import apply_route
 from support_ai.workflow import ACTIVE, Lease, StageError, _time, schedule, validate_recording
 
@@ -297,22 +297,41 @@ def _advance(db: Connection, job: UUID, now: datetime, causation: UUID | None) -
     if stages["transcribe"].state == "SUCCEEDED":
         pending.extend(name for name in ("classify", "extract") if stages[name].state == "PENDING")
     summary = stages["summarize"]
-    empty = False
+    skipped = False
     if stages["extract"].state == "SUCCEEDED" and summary.state == "PENDING":
-        items = _read_artifact(db, job, "extract")["items"]
-        if items:
+        extracted = _read_artifact(db, job, "extract", include_runtime=True)
+        runtime = extracted["_runtime"]
+        skip = None
+        if root.pipeline_version == REAL:
+            if runtime.get("outcome_code") == "no_speech":
+                skip = "no_speech"
+            elif runtime.get("disposition") == "withheld":
+                skip = "gapgpt_export_not_approved"
+            elif runtime.get("disposition") == "incomplete":
+                skip = "summary_incomplete"
+        if (
+            skip is None
+            and root.provider_bindings not in (REAL_BINDINGS, CUSTOMER_REAL_BINDINGS)
+            and not extracted["items"]
+        ):
+            skip = "no_complaints"
+        if skip is None:
             pending.append("summarize")
         else:
-            empty = True
+            skipped = True
             db.execute(
                 update(processing_stages)
                 .where(processing_stages.c.id == summary.id)
-                .values(state="SKIPPED", error_code="no_complaints")
+                .values(state="SKIPPED", error_code=skip)
             )
     summary_ready = (
         summary.state == "SUCCEEDED"
-        or empty
-        or (summary.state == "SKIPPED" and summary.error_code == "no_complaints")
+        or skipped
+        or (
+            summary.state == "SKIPPED"
+            and summary.error_code
+            in ("no_complaints", "no_speech", "gapgpt_export_not_approved", "summary_incomplete")
+        )
     )
     if (
         stages["classify"].state == "SUCCEEDED"

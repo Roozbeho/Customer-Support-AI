@@ -1,0 +1,33 @@
+# Explicit opt-in for company-authorized customer transcript export.
+services:
+  api:
+    environment:
+      SUPPORT_AI_GAPGPT_CUSTOMER_EXPORT: "true"
+  gapgpt-proxy:
+    image: ${SUPPORT_LIBRARY_REGISTRY:-docker.io/library}/python:3.12.16-slim-trixie@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+    profiles: [pipeline]
+    command: ["python", "-I", "/app/gapgpt_proxy.py"]
+    read_only: true
+    user: "10001:10001"
+    networks: [gapgpt_internal, gapgpt_outbound]
+    volumes:
+      - ./deploy/gapgpt_proxy.py:/app/gapgpt_proxy.py:ro
+  worker-text:
+    networks: [data, gapgpt_internal]
+    depends_on:
+      gapgpt-proxy: {condition: service_started}
+    environment:
+      SUPPORT_AI_GAPGPT_CUSTOMER_EXPORT: "true"
+      SUPPORT_AI_GAPGPT_PROXY: http://gapgpt-proxy:8080
+      SUPPORT_AI_GAPGPT_API_KEY_FILE: /run/secrets/gapgpt-key
+    secrets:
+      - gapgpt-key
+
+networks:
+  gapgpt_internal:
+    internal: true
+  gapgpt_outbound: {}
+
+secrets:
+  gapgpt-key:
+    file: ${SUPPORT_GAPGPT_KEY_FILE:?Set the company-authorized GapGPT key file}

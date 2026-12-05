@@ -398,6 +398,7 @@ async def _finish(
             correlation_id=request.state.request_id,
             now=now,
             mock=request.app.state.settings.mock_providers,
+            gapgpt_customer_export=request.app.state.settings.gapgpt_customer_export,
         )
         response = Registration(call_id=attempt.call_id, job_id=job)
         await session.execute(

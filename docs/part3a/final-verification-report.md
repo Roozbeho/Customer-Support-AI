@@ -157,3 +157,27 @@ responses. Completing CR-08 requires review of an additive paged history
 contract, followed by its implementation and verification. The wider CR-10
 operation/error contract inventory and the residual cases in the gate table
 remain open. The later user decision defers hosted execution and runner provisioning to Part 3C.
+
+## December 3, 2026 · Call summary follow-up
+
+| Gate | Actual result |
+|---|---|
+| Focused backend and frontend | 68 provider and contract tests passed. Eight call-results component tests passed. Ruff, mypy, TypeScript, ESLint, formatting, OpenAPI drift and SPA build passed. |
+| Live synthetic browser and durable review | The canonical offline-built stack passed one browser test and one durable integration test for the same upload. PostgreSQL held one reservation and one shared result. The browser displayed four grounded highlights and reloaded the same values. The test verified classification, original evidence and one ticket after reviewer approval. |
+| Offline browser regression | All 18 Playwright scenarios passed on the canonical isolated stack. Its E15 smoke and browser seed check also passed. |
+| Full frontend coverage | All 143 tests passed with 91.41% line and 83.14% branch coverage using `npm run test:coverage -- --maxWorkers=1` from `frontend/`. Earlier runs concurrent with browser or GPU work saw test timing failures. The passing run used the same tests and assertions. |
+| Full offline backend coverage | The canonical `scripts/isolated_gate.py --compose docker-compose --offline-build --coverage` run collected 269 tests. Recovered combined coverage of 88.55% lines and 71.68% branches and reran the coverage gate successfully. All five critical groups exceeded 90% line coverage. The candidate matched all 117 backend manifest entries. The pytest failure cache was empty, but the temporary terminal log was unavailable after resuming, so the exact final pytest totals could not be recovered. |
+| Visual inspection and export scope | Inspected the rendered Persian summary at 1440×900 and 390×844. The isolated test used only the pinned synthetic fixture. GapGPT settled one new request. No new dependencies, images or model weights were acquired. |
+
+The live log is `artifacts/support-test-024fc435e5352b12/follow-up-live.log`. The two viewport captures are in that run's `browser/` folder. The live manifest's application, browser and fixture inputs match the final candidate. Subsequent changes were confined to test files. The offline browser and frontend logs are in `artifacts/support-test-318fecae8a749e2c/`. Backend coverage and the matching manifest are in `artifacts/support-test-c8997a81f243b211/`. See the [API ledger](../part2/08-progress-and-handoff.md#live-api-budget-ledger) for paid attempt 5.
+
+## December 5, 2026 · Customer transcript summarization
+
+The running `support-real-local` instance was upgraded with the customer export overlay. Updated API and workers became healthy, with an edge readiness response and a successful TLS connection through the restricted provider proxy. The rollout retained the database, recordings, edge, and running GPU supervisor. The API has the policy flag and the text worker alone receives the GapGPT credential. [Deployment guide](../part2/local-ml-runtime.md#company-authorized-customer-summaries)
+
+| Check | Observed result |
+|---|---|
+| Real customer-mode browser path using a synthetic recording | Playwright **1 passed in 1.1 minutes** on an isolated project. One live GapGPT response returned HTTP 200 and `stop` in 24.384 s. PostgreSQL held one request reservation and one reusable result. Three grounded highlights were visible at 1440×900 and after reload at 390×844. Taraneh ran on CUDA FP16 and Mizan reported native NF4 double quantization. The job reached `NEEDS_REVIEW`. [Evidence](../../artifacts/gapgpt-customer-live-complete.Pnsjbo.log) |
+| Worker independence and durable retry behavior | The live database recorded classification and extraction both running with one provider reservation. The targeted suite passed 7 PostgreSQL tests, including synthetic full-text payload capture, saved response reuse and summary persistence before classification finished. E15 passed. [Overlap](../../artifacts/support-test-56e1f1e8aeaf0e0f/concurrency-observation.log) · [Targeted suite](../../artifacts/gapgpt-customer-verify.achKCU.log) |
+| Offline frontend and quality | 143 tests passed at two workers with 91.41% line and 83.14% branch coverage. TypeScript, ESLint, Prettier, OpenAPI drift, Ruff, mypy and `git diff --check` passed. The unrestricted frontend run had six timeout or loading-state failures and passed on rerun without changes to assertions. [Frontend regression](../../artifacts/gapgpt-customer-frontend.B3ZmWq.log) |
+| Complete offline backend and coverage | The canonical offline-built stack passed all 271 tests in 804.71 s. Application coverage reached 88.73% lines and 72.09% branches. Auth, routing, workflow state, idempotency, and outbox all exceeded 90% line coverage. The eight changed implementation files matched their copies in the deployed API and all three workers. [Offline backend regression](../../artifacts/gapgpt-customer-coverage.3pWoic.log) |

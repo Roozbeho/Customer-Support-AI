@@ -1,8 +1,9 @@
 """Explicitly selected by the isolated paid synthetic launcher."""
 
+import json
 import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -17,19 +18,23 @@ pytestmark = [pytest.mark.integration, pytest.mark.e2e]
 def test_real_synthetic_pipeline(worker_stack):
     project, endpoint, compose = worker_stack
     fixture = Path(os.environ["SUPPORT_LIVE_AI_FIXTURE"])
+    browser_path = os.environ.get("SUPPORT_LIVE_AI_BROWSER_RESULT")
     with httpx.Client(base_url=endpoint, timeout=15, trust_env=False) as client:
         token = _browser_token(client, project, endpoint, "synthetic-admin")
         auth = {"Authorization": f"Bearer {token}"}
-        with fixture.open("rb") as recording:
-            response = client.post(
-                "/api/v1/calls",
-                headers={**auth, "Idempotency-Key": str(uuid4())},
-                data={"recorded_at": "2026-11-28T12:00:00Z"},
-                files={"audio": (fixture.name, recording, "audio/wav")},
-            )
-    assert response.status_code == 202
-    registered = response.json()
-    job, call = registered["job_id"], registered["call_id"]
+        if browser_path:
+            registered = json.loads(Path(browser_path).read_text())
+        else:
+            with fixture.open("rb") as recording:
+                response = client.post(
+                    "/api/v1/calls",
+                    headers={**auth, "Idempotency-Key": str(uuid4())},
+                    data={"recorded_at": "2026-11-28T12:00:00Z"},
+                    files={"audio": (fixture.name, recording, "audio/wav")},
+                )
+            assert response.status_code == 202
+            registered = response.json()
+    job, call = str(UUID(registered["job_id"])), str(UUID(registered["call_id"]))
 
     def state():
         return _db(
@@ -107,13 +112,28 @@ SELECT t.language = 'fa' AND NOT t.synthetic AND char_length(t.original_text) > 
            WHERE r.kind='gapgpt_result_0' AND o.kind='gapgpt_reservation_0'
              AND r.body #>> '{projection,extraction,transcript_id}' = t.id::text
              AND r.body #>> '{projection,summary,transcript_id}' = t.id::text
+       ),
+       EXISTS (
+           SELECT 1 FROM relevant saved JOIN relevant shared ON shared.kind='gapgpt_result_0'
+           WHERE saved.kind='summarize'
+             AND jsonb_array_length(saved.body->'highlights') > 0
+             AND saved.body->'highlights' = shared.body #> '{projection,summary,highlights}'
+             AND NOT EXISTS (
+               SELECT 1 FROM jsonb_array_elements(saved.body->'highlights') highlight
+               LEFT JOIN transcript_segments s
+                 ON s.id::text = highlight #>> '{evidence,segment_id}' AND s.transcript_id=t.id
+               WHERE substring(s.original_text from (highlight #>> '{evidence,start}')::int + 1
+                               for (highlight #>> '{evidence,end}')::int
+                                 - (highlight #>> '{evidence,start}')::int)
+                     IS DISTINCT FROM highlight->>'text'
+             )
        )
 FROM transcripts t JOIN relevant a ON a.id=t.artifact_id
 WHERE t.job_id=:'job'::uuid;
 """,
             job,
         )
-        == "t|t|t|t"
+        == "t|t|t|t|t"
     )
     assert (
         _db(
@@ -136,6 +156,22 @@ WHERE c.job_id = :'job'::uuid AND r.revision = 1;
     )
 
     with httpx.Client(base_url=endpoint, timeout=15, trust_env=False) as client:
+        predictions = client.get(
+            f"/api/v1/calls/{call}/predictions", params={"job_id": job}, headers=auth
+        )
+        assert predictions.status_code == 200
+        assert predictions.json()["summary_status"] == "available"
+        summary_view = predictions.json()["summary"]
+        assert summary_view["highlights"]
+        assert summary_view["prompt_version"] == "persian-extractive-v3"
+        if browser_path:
+            assert summary_view["highlights"] == registered["highlights"]
+        assert (
+            client.get(
+                f"/api/v1/calls/{uuid4()}/predictions", params={"job_id": job}, headers=auth
+            ).status_code
+            == 404
+        )
         (review,) = [
             item
             for item in _items(client, "reviews", auth, job_id=job)

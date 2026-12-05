@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     ml_socket: str | None = None
     gapgpt_proxy: Literal["http://gapgpt-proxy:8080"] | None = None
     gapgpt_live_enabled: bool = False
+    gapgpt_customer_export: bool = False
     gapgpt_fixture_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
     gapgpt_api_key_file: str | None = Field(default=None, repr=False)
     gapgpt_ledger: str | None = None
@@ -165,6 +166,15 @@ class Settings(BaseSettings):
             )
         ):
             raise ValueError("GapGPT live mode requires a real isolated synthetic test binding.")
+        if self.gapgpt_customer_export and (
+            self.environment == "test"
+            or self.mock_providers
+            or self.gapgpt_live_enabled
+            or self.gapgpt_fixture_sha256 is not None
+            or self.gapgpt_ledger is not None
+            or bool(self.gapgpt_proxy) != bool(self.gapgpt_api_key_file)
+        ):
+            raise ValueError("GapGPT customer export requires a separate real deployment binding.")
         if self.environment == "production":
             if (
                 self.mock_providers

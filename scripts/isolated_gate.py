@@ -497,6 +497,11 @@ def main():
         help="Verify the built SPA against isolated services.",
     )
     parser.add_argument(
+        "--live-ai-browser",
+        action="store_true",
+        help="Upload through the SPA in the isolated paid synthetic check.",
+    )
+    parser.add_argument(
         "--offline-build", action="store_true", help="Disable networking for image build steps."
     )
     parser.add_argument(
@@ -511,6 +516,9 @@ def main():
     parser.add_argument("--gapgpt-key-file", type=Path)
     parser.add_argument("--hub", type=Path, default=Path.home() / ".cache/huggingface/hub")
     args = parser.parse_args()
+    if args.live_ai_browser and not args.live_ai:
+        parser.error("--live-ai-browser requires --live-ai.")
+    browser = args.frontend_e2e or args.live_ai_browser
     if args.coverage and args.keep_running:
         parser.error("Coverage requires shutting down the test services to write their data.")
     if args.live_ai and (not args.audio or not args.gapgpt_key_file or args.keep_running):
@@ -525,7 +533,7 @@ def main():
         parser.error("--allow-infrastructure-acquisition requires a non-paid, non-offline run.")
     if args.frontend_e2e and args.allow_infrastructure_acquisition:
         parser.error("The frontend browser gate requires preprovisioned dependencies.")
-    if args.frontend_e2e and any(
+    if browser and any(
         not (ROOT / name).is_file()
         for name in ("frontend/dist/index.html", "frontend/node_modules/.bin/playwright")
     ):
@@ -534,7 +542,7 @@ def main():
     assert re.fullmatch(r"support-test-[0-9a-f]{16}", project)
     directory = ROOT / "artifacts" / project
     directory.mkdir(mode=0o700, parents=True)
-    values, envfile, override = configure(directory, project, frontend=args.frontend_e2e)
+    values, envfile, override = configure(directory, project, frontend=browser)
     compose = shlex.split(args.compose) + [
         "--env-file",
         str(envfile),
@@ -545,7 +553,7 @@ def main():
         "-p",
         project,
     ]
-    if args.frontend_e2e:
+    if browser:
         compose.extend(["-f", str(ROOT / "compose.frontend.yaml")])
     if args.offline_build:
         offline_build(directory, compose, args.cached_runtime_image)
@@ -565,8 +573,10 @@ def main():
             "COMPOSE": shlex.join(compose),
         }
     )
-    if args.frontend_e2e:
+    if browser:
         env["SUPPORT_FRONTEND_ARTIFACTS"] = str(directory / "browser")
+    if args.live_ai_browser:
+        env["SUPPORT_LIVE_AI_BROWSER_RESULT"] = str(directory / "live-browser-result.json")
     runtime = None
     if args.live_ai:
         try:
@@ -612,7 +622,7 @@ def main():
             inputs = verify_offline_inputs(ROOT, cache)
             (directory / "offline-inputs.json").write_text(json.dumps(inputs, indent=2))
         write_candidate_fingerprint(
-            directory, args.audio if args.live_ai else None, frontend=args.frontend_e2e
+            directory, args.audio if args.live_ai else None, frontend=browser
         )
         if runtime is not None:
             with (directory / "runner.log").open("w") as log:
@@ -659,7 +669,7 @@ def main():
         else:
             run("make", "build", "up", "STACK=infra")
         if canonical:
-            write_runtime_fingerprint(directory, compose, env, args.frontend_e2e)
+            write_runtime_fingerprint(directory, compose, env, browser)
         run("make", "migrate")
         if args.live_ai:
             # Seed synthetic identities in a one-off container. The serving API
@@ -695,6 +705,9 @@ def main():
             )
             run("npm", "--prefix", "frontend", "run", "test:e2e")
         elif args.live_ai or args.focus:
+            if args.live_ai_browser:
+                run("make", "up", "STACK=pipeline")
+                run("npm", "--prefix", "frontend", "run", "test:e2e", "--", "live-summary.spec.ts")
             nodes = ["tests/integration/live_ai_check.py"] if args.live_ai else args.focus
             run(sys.executable, "-m", "pytest", "--tb=short", "-x", "--require-no-skips", *nodes)
         elif coverage_directory is not None:

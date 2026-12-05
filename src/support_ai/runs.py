@@ -7,7 +7,7 @@ from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from support_ai.events import StageEvent
-from support_ai.gapgpt import MODEL, PROMPT_VERSION
+from support_ai.gapgpt import LEGACY_PROMPT_VERSION, MODEL, PROMPT_VERSION
 from support_ai.local_ml.assets import MIZAN_REVISION, TARANEH_REVISION
 from support_ai.persistence.schema_v1 import processing_jobs, processing_stages
 
@@ -20,6 +20,11 @@ REAL_BINDINGS = {
     "summary": f"gapgpt:{MODEL}:{PROMPT_VERSION}",
     "profile": "part2-reviewed-v2",
 }
+LEGACY_REAL_BINDINGS = {
+    **REAL_BINDINGS,
+    **dict.fromkeys(("extraction", "summary"), f"gapgpt:{MODEL}:{LEGACY_PROMPT_VERSION}"),
+}
+CUSTOMER_REAL_BINDINGS = {**REAL_BINDINGS, "gapgpt_export": "customer-full-transcript-v1"}
 
 
 def start_run(
@@ -34,6 +39,7 @@ def start_run(
     run_number: int = 1,
     parent_job_id: UUID | None = None,
     mock: bool = True,
+    gapgpt_customer_export: bool = False,
 ) -> UUID:
     job, stage = uuid4(), uuid4()
     session.execute(
@@ -49,7 +55,7 @@ def start_run(
             provider_bindings=(
                 dict.fromkeys(("asr", "decision", "extraction", "summary"), MOCK)
                 if mock
-                else REAL_BINDINGS
+                else (CUSTOMER_REAL_BINDINGS if gapgpt_customer_export else REAL_BINDINGS)
             ),
             audio_sha256=audio_sha256,
             correlation_id=correlation_id,

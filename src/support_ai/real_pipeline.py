@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -12,7 +13,18 @@ from uuid import UUID
 
 from sqlalchemy import Engine, Row, select
 
-from support_ai.gapgpt import Client, GatewayError, Projected, projection, request_identity, windows
+from support_ai.gapgpt import (
+    LEGACY_PROMPT_VERSION,
+    PROMPT_VERSION,
+    Client,
+    GatewayError,
+    Projected,
+    Source,
+    combine_windows,
+    projection,
+    request_identity,
+    windows,
+)
 from support_ai.gapgpt_state import (
     APPROVED_SYNTHETIC_SHA256,
     Ledger,
@@ -46,7 +58,7 @@ from support_ai.providers import (
     Provenance,
     ProviderError,
 )
-from support_ai.runs import REAL_BINDINGS
+from support_ai.runs import CUSTOMER_REAL_BINDINGS, LEGACY_REAL_BINDINGS, REAL_BINDINGS
 from support_ai.settings import Settings
 from support_ai.workflow import Lease, StageError
 
@@ -228,26 +240,33 @@ class Runtime:
         original: RealTranscript,
         deadline: float,
         cancelled: Callable[[], bool],
+        prompt_version: str = PROMPT_VERSION,
     ) -> Projected:
         config = self.settings
+        outcome = partial(projection, original, prompt_version=prompt_version)
+        if not original.segments:
+            return outcome("complete", code="no_speech")
+        customer = info.provider_bindings == CUSTOMER_REAL_BINDINGS
         gate = LiveGate(
             isolated=config.environment == "test" and config.test_project is not None,
             enabled=config.gapgpt_live_enabled,
             fixture_sha256=config.gapgpt_fixture_sha256,
         )
-        if not gate.allows(info.audio_sha256):
-            return projection(original, "withheld", code="gapgpt_export_not_approved")
-        if not original.segments:
-            return projection(original, "complete")
+        if not (config.gapgpt_customer_export if customer else gate.allows(info.audio_sha256)):
+            return outcome("withheld", code="gapgpt_export_not_approved")
         if cancelled() or monotonic() >= deadline:
             raise StageError("gapgpt_cancelled", retryable=True)
         try:
-            batches = windows(original)
+            batches = windows(original, prompt_version, full_transcript=customer)
         except GatewayError as exc:
-            return projection(original, "incomplete", code=exc.code)
-        if len(batches) != 1:
-            return projection(original, "incomplete", code="gapgpt_synthetic_window_bound")
-        if not config.gapgpt_ledger or not config.gapgpt_api_key_file or not config.gapgpt_proxy:
+            return outcome("incomplete", code=exc.code)
+        if not customer and len(batches) != 1:
+            return outcome("incomplete", code="gapgpt_synthetic_window_bound")
+        if (
+            not config.gapgpt_api_key_file
+            or not config.gapgpt_proxy
+            or (not customer and not config.gapgpt_ledger)
+        ):
             raise StageError("gapgpt_configuration_or_model", retryable=False)
         if self.client is None:
             try:
@@ -259,28 +278,26 @@ class Runtime:
             except (ValueError, OSError, GatewayError):
                 raise StageError("gapgpt_key_missing_or_invalid", retryable=False) from None
             self.loop = asyncio.Runner()
-        if self.loop is None:
-            raise RuntimeError("GapGPT client has no process event loop")
-        ledger = Ledger(Path(config.gapgpt_ledger))
-        identity = request_identity(batches[0], original)
+        ledger = (
+            Ledger(Path(config.gapgpt_ledger)) if config.gapgpt_ledger and not customer else None
+        )
         try:
-            attempt = reserve(engine, lease, 0, identity, ledger)
+            results = [
+                self._extract_window(
+                    engine,
+                    lease,
+                    original,
+                    sources,
+                    index,
+                    ledger,
+                    deadline,
+                    cancelled,
+                    prompt_version,
+                )
+                for index, sources in enumerate(batches)
+            ]
+            return combine_windows(original, results)
         except GatewayError as exc:
-            if exc.code == "gapgpt_fence_lost":
-                raise StageError(exc.code, retryable=True) from None
-            return projection(original, "incomplete", code=exc.code)
-        if isinstance(attempt, Projected):
-            return attempt
-        try:
-            assert_dispatch_authority(engine, lease)
-            if cancelled() or monotonic() >= deadline:
-                raise GatewayError("gapgpt_cancelled")
-            result = self.loop.run(self.client.generate(original, batches[0], deadline, cancelled))
-        except GatewayError as exc:
-            try:
-                ledger.settle(attempt, "failed", code=exc.code, diagnostics=exc.diagnostics)
-            except GatewayError:
-                log_event("gapgpt_live_settlement_unavailable", attempt=attempt)
             if exc.code in {
                 "gapgpt_authentication",
                 "gapgpt_configuration_or_model",
@@ -289,21 +306,55 @@ class Runtime:
                 raise StageError(exc.code, retryable=False) from None
             if exc.code == "gapgpt_fence_lost":
                 raise StageError(exc.code, retryable=True) from None
-            return projection(original, "incomplete", code=exc.code, diagnostics=exc.diagnostics)
+            return outcome("incomplete", code=exc.code, diagnostics=exc.diagnostics)
+
+    def _extract_window(
+        self,
+        engine: Engine,
+        lease: Lease,
+        original: RealTranscript,
+        sources: list[Source],
+        index: int,
+        ledger: Ledger | None,
+        deadline: float,
+        cancelled: Callable[[], bool],
+        prompt_version: str,
+    ) -> Projected:
+        if self.loop is None or self.client is None:
+            raise RuntimeError("GapGPT client has no process event loop")
+        if cancelled() or monotonic() >= deadline:
+            raise GatewayError("gapgpt_cancelled")
+        identity = request_identity(sources, original, prompt_version)
+        attempt = reserve(engine, lease, index, identity, ledger, prompt_version)
+        if isinstance(attempt, Projected):
+            return attempt
+        result = None
         try:
-            record_result(engine, lease, 0, identity, attempt, result)
-        except GatewayError as exc:
+            assert_dispatch_authority(engine, lease)
+            if cancelled() or monotonic() >= deadline:
+                raise GatewayError("gapgpt_cancelled")
+            result = self.loop.run(
+                self.client.generate(original, sources, deadline, cancelled, prompt_version)
+            )
             try:
-                ledger.settle(
-                    attempt, "failed", code=exc.code, diagnostics=result.response_diagnostics
-                )
+                record_result(engine, lease, index, identity, attempt, result)
+            except GatewayError as exc:
+                raise StageError(exc.code, retryable=exc.code == "gapgpt_fence_lost") from exc
+        except (GatewayError, StageError) as exc:
+            if ledger is not None:
+                try:
+                    diagnostics = exc.diagnostics if isinstance(exc, GatewayError) else None
+                    ledger.settle(
+                        attempt, "failed", code=exc.code, result=result, diagnostics=diagnostics
+                    )
+                except GatewayError:
+                    log_event("gapgpt_live_settlement_unavailable", attempt=attempt)
+            raise
+        if ledger is not None:
+            try:
+                ledger.settle(attempt, "succeeded", result=result)
             except GatewayError:
                 log_event("gapgpt_live_settlement_unavailable", attempt=attempt)
-            raise StageError(exc.code, retryable=exc.code == "gapgpt_fence_lost") from None
-        try:
-            ledger.settle(attempt, "succeeded", result=result)
-        except GatewayError:
-            log_event("gapgpt_live_settlement_unavailable", attempt=attempt)
         return result
 
 
@@ -324,7 +375,7 @@ def execute(
 ) -> dict[str, object]:
     from support_ai.pipeline import _model_body, _read_artifact
 
-    if info.provider_bindings != REAL_BINDINGS:
+    if info.provider_bindings not in (REAL_BINDINGS, LEGACY_REAL_BINDINGS, CUSTOMER_REAL_BINDINGS):
         raise StageError("provider_version_unavailable", retryable=False)
     deadline = started + REAL_STAGE_SECONDS
     if lease.name == "transcribe":
@@ -381,8 +432,19 @@ def execute(
             _model_body(_read_artifact(db, info.id, "transcribe"))
         )
         if lease.name == "summarize":
-            stored = _read_artifact(db, info.id, "extract", kind="gapgpt_result_0")
-            record = Projected.model_validate_json(json.dumps(stored["projection"]))
+            extraction_artifact = _read_artifact(db, info.id, "extract", include_runtime=True)
+            window_count = extraction_artifact["_runtime"].get("window_count", 1)
+            window_records = [
+                _read_artifact(db, info.id, "extract", kind=f"gapgpt_result_{index}")
+                for index in range(window_count)
+            ]
+            record = combine_windows(
+                original,
+                [
+                    Projected.model_validate_json(json.dumps(stored["projection"]))
+                    for stored in window_records
+                ],
+            )
             if not record.summary.valid_for(original, record.extraction):
                 raise StageError("invalid_summary_evidence", retryable=False)
             return _with_metadata(
@@ -404,7 +466,12 @@ def execute(
             started,
         )
     if lease.name == "extract":
-        result = runtime.extract(engine, lease, info, original, deadline, cancelled)
+        prompt_version = (
+            LEGACY_PROMPT_VERSION
+            if info.provider_bindings == LEGACY_REAL_BINDINGS
+            else PROMPT_VERSION
+        )
+        result = runtime.extract(engine, lease, info, original, deadline, cancelled, prompt_version)
         return _with_metadata(
             result.extraction.model_dump(mode="json"),
             result.model_dump(mode="json", exclude={"extraction", "summary"}),
