@@ -62,3 +62,9 @@ The Part 1 rules above are retained for their phase. Part 2 uses the approved pl
 - Focused tests after changes; broaden based on actual impact. Final complete applicable offline Part 1+2+3A regression, browser E2E, global quality gates and required coverage are mandatory. Never weaken assertions, hide skips, use mock success as real provider success, or falsely claim acceptance. Actual visual browser inspection at required viewports, not screenshots alone as functional proof. Report blockers.
 
 The approved plan is `docs/part3a/implementation-plan.md`. Apply the accepted findings in `docs/part3a/architecture-review.md` and resume from `docs/part3a/08-progress-and-handoff.md`.
+
+## Architecture Studio maintenance
+
+- When a change affects system boundaries, database schemas or migrations, API contracts, business workflows, dependencies, security boundaries, or deployment, regenerate the repository-derived graph with `npm --prefix tools/architecture-studio run architecture:generate` and run `npm --prefix tools/architecture-studio run architecture:validate`. Review the affected explorer views and compare snapshots when a previous extraction is available.
+- Keep source evidence and unresolved patterns current. Update the extractor and its focused tests if a new declaration pattern changes coverage. Preserve stable entity identifiers, local layouts, manual annotations, and proposed branches during regeneration.
+- Keep the studio isolated from application runtime. Use offline code and configuration discovery, omit sensitive values, and follow the repository's download gates. Record verification results and any coverage gaps in the change handoff. See `tools/architecture-studio/README.md`.

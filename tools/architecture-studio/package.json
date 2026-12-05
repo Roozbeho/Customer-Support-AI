@@ -1,0 +1,35 @@
+{
+  "name": "customer-support-architecture-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "architecture:dev": "node engine/dev.mjs",
+    "architecture:generate": "node engine/cli.mjs generate",
+    "architecture:watch": "node engine/cli.mjs watch",
+    "architecture:validate": "node engine/cli.mjs validate",
+    "architecture:diff": "node engine/cli.mjs diff",
+    "architecture:build": "npm run architecture:generate && tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "playwright test",
+    "architecture:benchmark": "node engine/benchmark.mjs"
+  },
+  "dependencies": {
+    "@xyflow/react": "12.11.0",
+    "elkjs": "0.11.0",
+    "js-yaml": "4.1.1",
+    "lucide-react": "0.562.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "zustand": "5.0.9"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}

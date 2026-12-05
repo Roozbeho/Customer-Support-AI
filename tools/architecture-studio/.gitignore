@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.cache/
+public/architecture.json
+public/history/
+test-results/
+playwright-report/
+__pycache__/
