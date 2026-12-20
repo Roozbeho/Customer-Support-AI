@@ -1,9 +1,0 @@
-# Prompt 05 — Bug Fixes, Retesting and Final Acceptance
-
-Read `AGENTS.md`, all project specifications, the approved plan, implementation progress and the independent review findings. You are authorized to fix in-scope bugs and improve deficient tests; ask before destructive actions or material architecture changes.
-
-For every accepted finding: reproduce where possible, write or strengthen the regression test, implement a targeted fix, rerun the test and related regression suite, and record actual evidence. If a finding is disputed, provide concrete code/test evidence and residual risk rather than ignoring it. Prioritize critical/high defects. Do not weaken assertions or hide failures.
-
-Run all required local gates, real-infrastructure integration suites, E01–E15 acceptance scenarios, clean isolated Compose installation, lint, format-check, mypy, coverage, Docker build and smoke tests. Verify CI configuration and distinguish actual remote execution from local checks. Use synthetic fixtures only; never reset production or existing user volumes. Report blocked tests as unverified, not passing. Measure performance only in the documented mock environment, not real AI throughput.
-
-Complete `docs/final-verification-report.md`, update `docs/implementation-progress.md`, ADRs, actual README and Part 2 handoff. Give exact startup, test and reproduction commands. Summarize changed files, resolved/unresolved findings, test counts and coverage, infrastructure status, deviations, security limitations, environmental blockers, missing company-specific inputs and Part 2 integration readiness. Provide a final verdict grounded in evidence. Do not claim zero bugs, real model quality or full production readiness. If mandatory gates fail or cannot be executed, state that Part 1 acceptance is incomplete.

@@ -4,7 +4,7 @@
 
 Customer Support AI is a workspace for support teams that receive customer complaints by phone. Operators upload a recording, then follow it from transcription through review and departmental resolution. A ticket links back to the exact passage that supports it, so the receiving team can see what the customer reported and where it came from.
 
-[What it does](#what-it-does) · [Who uses it](#who-uses-it) · [Run with Docker](#run-with-docker) · [API](#api) · [Architecture](#architecture) · [AI pipeline](#ai-pipeline)
+[What it does](#what-it-does) · [Who uses it](#who-uses-it) · [Run with Docker](#run-with-docker) · [API](#api) · [Architecture](#architecture) · [AI pipeline](#ai-pipeline) · [Documentation](#documentation)
 
 ## What it does
 
@@ -41,13 +41,13 @@ flowchart LR
 - **Department teams** work their own queues. Primary teams handle assignment and resolution according to role, while supporting teams can view work in scope.
 - **Integration developers** can register recordings and check processing through a source-scoped API client. Live telephony and CRM connectors are outside the current scope.
 
-The browser workspace is built for Persian operators. It uses right-to-left navigation, localized dates and counts, and a desktop layout that stacks on mobile. Evidence, transcript, and playback are grouped on the call page. Analytics include table equivalents for charts. [Workspace design and page inventory](docs/part3a/ui-design-plan.md) · [Role and resource permissions](docs/authorization.md)
+The browser workspace is built for Persian operators. It uses right-to-left navigation, localized dates and counts, and a desktop layout that stacks on mobile. Evidence, transcript, and playback are grouped on the call page. Analytics include table equivalents for charts.
 
 ## Run with Docker
 
 ### Full application with demo AI
 
-Use this mode to try the full workspace on CPU with deterministic Persian fixtures. Docker Compose runs Nginx, FastAPI, Keycloak, PostgreSQL, SeaweedFS, Redis, RabbitMQ, the outbox publisher, all Celery workers, and maintenance. Build the React workspace on the host with Node.js `26.7.0` and npm `11.19.0`. Nginx serves the compiled files from `frontend/dist`. You also need Linux, Docker Engine, and Docker Compose. First-time setup may fetch dependencies and pinned images. [Offline setup with preloaded inputs](PART3A-README.md#run-the-workspace-locally)
+Use this mode to try the full workspace on CPU with deterministic Persian fixtures. Docker Compose runs Nginx, FastAPI, Keycloak, PostgreSQL, SeaweedFS, Redis, RabbitMQ, the outbox publisher, all Celery workers, and maintenance. Build the React workspace on the host with Node.js `26.7.0` and npm `11.19.0`. Nginx serves the compiled files from `frontend/dist`. You also need Linux, Docker Engine, and Docker Compose. First-time setup may fetch dependencies and pinned images.
 
 Run these commands in Bash from the repository root:
 
@@ -75,8 +75,8 @@ Open the workspace at **`http://127.0.0.1:18080/`**. Sign in as `synthetic-admin
 | Task | Where to go |
 | --- | --- |
 | Try a multi-issue call or a case requiring review | Use `multiple_complaints` or `low_confidence` in the [API demo](#api). |
-| Use an existing Keycloak realm | Apply the [workspace callback settings](PART3A-README.md#add-callbacks-to-an-existing-development-realm). |
-| Change the port, realm, or project settings | Follow the [deployment guide](docs/deployment.md) and check [`.env.example`](.env.example) for application settings. |
+| Use an existing Keycloak realm | Match the `support-browser` callback, web origin, and logout settings to your workspace URL. See the [realm template](deploy/support-realm.json). |
+| Change the port, realm, or project settings | Set `SUPPORT_EDGE_PORT` or `SUPPORT_REALM` for Compose. See [`.env.example`](.env.example) for application settings. |
 | Inspect logs | Run `"${demo_compose[@]}" --profile pipeline logs --tail=100`. |
 | Stop the demo | Run `"${demo_compose[@]}" --profile pipeline down`. Named data volumes are preserved. |
 
@@ -84,10 +84,37 @@ For host GPU inference and the optional GapGPT integration, follow [Run with rea
 
 ## API
 
-Swagger UI is at `http://127.0.0.1:18080/docs` and the machine-readable contract is at `/openapi.json`. Business endpoints use `/api/v1`. Obtain a local bearer token in `ACCESS_TOKEN` and use a valid synthetic WAV for `fixture.wav`. [Keycloak sign-in walkthrough](docs/project-guide.md#obtain-a-development-administrator-token) · [Generate a synthetic WAV](docs/project-guide.md#submit-a-call-and-read-its-results)
+Swagger UI is at `http://127.0.0.1:18080/docs` and the machine-readable contract is at `/openapi.json`. Business endpoints use `/api/v1`. To obtain a local bearer token for the demo, use the seeded Keycloak account and the public `support-browser` client with authorization code and S256 PKCE. The steps below use Bash, `curl`, `jq`, and OpenSSL.
 
 ```bash
-base_url=http://127.0.0.1:18080
+base_url="http://127.0.0.1:${SUPPORT_EDGE_PORT:-18080}"
+oidc="$base_url/realms/${SUPPORT_REALM:-support-dev}/protocol/openid-connect"
+redirect_uri="$base_url/docs/oauth2-redirect"
+verifier="$(openssl rand -hex 32)"
+challenge="$(printf '%s' "$verifier" | openssl dgst -sha256 -binary \
+  | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+state="$(openssl rand -hex 16)"
+printf '%s/auth?client_id=support-browser&redirect_uri=%s&response_type=code&scope=openid&state=%s&code_challenge=%s&code_challenge_method=S256\n' \
+  "$oidc" "$redirect_uri" "$state" "$challenge"
+```
+
+Open the printed URL, sign in, and verify that the `state` in the redirect URL matches `$state`. Copy the one-time `code` from that URL and exchange it in the same shell.
+
+```bash
+read -rs -p 'Authorization code: ' code
+printf '\n'
+ACCESS_TOKEN="$(curl -fsS "$oidc/token" \
+  --data-urlencode grant_type=authorization_code \
+  --data-urlencode client_id=support-browser \
+  --data-urlencode "redirect_uri=$redirect_uri" \
+  --data-urlencode "code=$code" \
+  --data-urlencode "code_verifier=$verifier" | jq -er '.access_token')"
+unset code verifier
+```
+
+Save a valid synthetic recording as `fixture.wav` and run the upload example while the token is valid. The demo scenario sets the fixture transcript and expected result.
+
+```bash
 upload_key="$(openssl rand -hex 16)"
 recorded_at="$(date -u +%FT%TZ)"
 
@@ -107,7 +134,7 @@ curl -fsS "$base_url/api/v1/tickets?call_id=$call_id" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq
 ```
 
-Upload returns `202 Accepted` once the recording and initial job are registered durably. To retry the same upload after a connection failure, reuse its key, file and form values. Versioned mutations use the current `expected_version`. See the [API reference](docs/api-reference.md) for request shapes, pagination, and permissions, and the [mock scenario catalog](docs/mock-ai-providers.md) for expected results.
+Upload returns `202 Accepted` once the recording and initial job are registered durably. To retry the same upload after a connection failure, reuse its key, file and form values. Versioned mutations use the current `expected_version`. Swagger UI shows the available endpoints and request schemas. The `low_confidence` fixture exercises human review, and `no_complaint` completes without creating a ticket.
 
 ## Architecture
 
@@ -134,7 +161,7 @@ flowchart TD
 | **Background work** | A transactional outbox dispatches to RabbitMQ and Celery. Stage leases, fencing, and stable issue IDs guard against duplicate effects. Redis supports temporary controls such as upload admission and playback grants. |
 | **Operations** | Docker Compose runs the local stack. Structured logs carry correlation IDs and the internal API exposes Prometheus metrics. |
 
-Classification and complaint extraction each read the same original transcript. Routing uses validated evidence and a pinned policy. Reprocessing creates a new run over the original recording and preserves previous results. [System architecture](docs/architecture.md) · [Data model](docs/database-schema.md) · [Failure recovery](docs/reliability.md) · [Security](docs/security.md)
+Classification and complaint extraction each read the same original transcript. Routing uses validated evidence and a pinned policy. Reprocessing creates a new run over the original recording and preserves previous results.
 
 ## AI pipeline
 
@@ -163,11 +190,11 @@ flowchart TD
 
 **What happens after the LLM?** The backend validates the response schema and checks that every cited excerpt matches the original transcript. It saves the valid results, runs complaint-level alignment where needed, and applies the versioned routing policy. Supported issues can become department tickets. Conflicting results, unsupported evidence, and uncertain decisions can go to human review. A call without a complaint can still have a summary.
 
-Both the first Mizan decision and the LLM extraction read the original transcript independently. The summary is for the operator, and routing uses classification, validated evidence, and policy. The workspace exposes selected-run results and model provenance. Speaker diarization and speaker-role inference are outside the current implementation. [Pipeline details](docs/part2/06-pipeline-integration.md) · [Real-provider verification](docs/part2/final-verification-report.md)
+Both the first Mizan decision and the LLM extraction read the original transcript independently. The summary is for the operator, and routing uses classification, validated evidence, and policy. The workspace exposes selected-run results and model provenance. Speaker diarization and speaker-role inference are outside the current implementation.
 
 ### Run with real AI
 
-Use the same application containers and frontend build as the [demo](#full-application-with-demo-ai). The supported real profile runs Taraneh and Mizan **on the Linux host**. Docker workers reach them through a Unix socket, and the runner serializes model use of the GPU. Prepare the compatible NVIDIA driver, Python ML environment, and pinned model weights using the [host runtime guide](docs/part2/local-ml-runtime.md). The commands below assume these assets are already installed.
+Use the same application containers and frontend build as the [demo](#full-application-with-demo-ai). The supported real profile runs Taraneh and Mizan **on the Linux host**. Docker workers reach them through a Unix socket, and the runner serializes model use of the GPU. The commands below assume a compatible NVIDIA driver, the pinned model weights, and a host Python ML environment with the [recorded dependency versions](deploy/local-ml-constraints.txt).
 
 In terminal 1, start the runner and leave it running. Set `SUPPORT_ML_HUB` first if your verified Hugging Face model cache is elsewhere.
 
@@ -209,7 +236,7 @@ curl -fsS "http://127.0.0.1:$SUPPORT_EDGE_PORT/health/ready"
 
 Open `http://127.0.0.1:18081/` and submit a synthetic recording with intelligible Persian speech. Omit `scenario` if uploading through the API. The local profile runs transcription and classification. With remote export disabled, the extraction and summary stages report that export was withheld and the affected proposal can go to review. Stop the containers with `"${real_compose[@]}" --profile pipeline down`, then stop the host runner.
 
-**To enable GapGPT**, use the [authorized synthetic verification workflow](docs/part2/local-ml-runtime.md#paid-synthetic-verification) for the approved test fixture. For an organization-authorized deployment that sends customer transcripts, set `SUPPORT_GAPGPT_KEY_FILE` to the approved private key file and append `-f compose.gapgpt-customer.yaml` after `compose.local-ml.yaml` in the `real_compose` array before startup. The text worker receives the credential and sends transcript text through the restricted provider proxy. Follow the [operational rollout and rollback instructions](docs/part2/local-ml-runtime.md#company-authorized-customer-summaries) when enabling this on a running project.
+**To enable GapGPT on a new, organization-authorized deployment**, set `SUPPORT_GAPGPT_KEY_FILE` to the approved private key file and append `-f compose.gapgpt-customer.yaml` after `compose.local-ml.yaml` in the `real_compose` array before startup. The text worker receives the credential and sends transcript text through the restricted provider proxy. The isolated verification harness also has an explicit `--live-ai` mode for the pinned synthetic fixture and a separately authorized request budget.
 
 ## Testing and project status
 
@@ -223,7 +250,7 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run test:coverage
 ```
 
-`make verify` runs the isolated backend regression and coverage gates. The [Playwright runbook](PART3A-README.md#focused-browser-verification) covers authenticated browser tests with the actual local backend. Recorded local verification includes **271 backend tests**, **143 frontend tests**, and **18 browser scenarios** across Part 3A acceptance and its summary follow-up. Real AI was also exercised separately with a synthetic call. [Verification reports](docs/part3a/final-verification-report.md) · [Real-provider verification](docs/part2/final-verification-report.md)
+`make verify` runs the isolated backend regression and coverage gates. The [browser CI configuration](.github/workflows/part3a-frontend.yml) shows how the authenticated Playwright suite runs against an isolated real backend with demo AI. Recorded local verification includes **271 backend tests**, **143 frontend tests**, and **18 browser scenarios** across Part 3A acceptance and its summary follow-up. Real AI was also exercised separately with a synthetic call.
 
 The local release covers the backend, AI integrations, and Persian workspace. Production mode is disabled. Hosted CI execution, live integration connectors, external notification delivery, and production qualification remain outside the locally verified scope.
 
@@ -237,4 +264,6 @@ The local release covers the backend, AI integrations, and Persian workspace. Pr
 | [`tests/`](tests/) and [`scripts/`](scripts/) | Backend tests and verification tools |
 | [`tools/architecture-studio/`](tools/architecture-studio/) | Local explorer for repository-derived architecture, API contracts, schemas, and change proposals |
 
-[Deployment](docs/deployment.md) · [Troubleshooting](docs/troubleshooting.md) · [Architecture decisions](docs/architecture-decisions.md) · [Testing guide](docs/testing.md)
+## Documentation
+
+The full project documentation will be published soon. In the meantime, this README covers local setup, architecture, Docker, and the AI pipeline. Run the application to browse the API contract at `/docs` or download it from `/openapi.json`.

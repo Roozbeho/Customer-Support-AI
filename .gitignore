@@ -1,11 +1,85 @@
+# Local configuration and credentials
 .env
+.env.*
+!.env.example
+!.env.*.example
+.envrc
+.envrc.local
+/secrets/
+/credentials/
+*.key
+*.pem
+*.p12
+*.pfx
+/gapgpt-key
+
+# Internal project documentation and agent instructions
+/docs/
+/prompts/
+/AGENTS*.md
+/PART2-README.md
+/PART3A-README.md
+
+# Private agent state
+/.codex/
+/.agent-local/
+AGENTS*.local.md
+
+# Python environments, bytecode, and tooling caches
 .venv/
+venv/
 __pycache__/
+*.py[cod]
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-.coverage*
-htmlcov/
-artifacts/
 
-!.coveragerc
+# Generated outputs and diagnostic evidence
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+/artifacts/
+/node_modules/
+/dist/
+/coverage/
+/playwright-report/
+/test-results/
+*.log
+
+# Local recordings and upload data
+/recordings/
+/uploads/
+/*.wav
+/*.mp3
+/*.ogg
+/*.flac
+/*.m4a
+
+# Model assets and database snapshots
+/models/
+/checkpoints/
+*.safetensors
+*.ckpt
+*.gguf
+*.pt
+*.pth
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.dump
+*.sql.gz
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
