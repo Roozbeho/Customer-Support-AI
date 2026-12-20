@@ -1,55 +1,32 @@
+<div align="center">
+
 # Customer Support AI
 
-**Turn recorded Persian support calls into evidence-backed tickets.**
+**One call. Two complaints. The right ticket for each.**
 
-Customer Support AI is a workspace for support teams that receive customer complaints by phone. Operators upload a recording, then follow it from transcription through review and departmental resolution. A ticket links back to the exact passage that supports it, so the receiving team can see what the customer reported and where it came from.
+When a customer calls about a late delivery and a missing refund, Customer Support AI turns that Persian recording into two separate tickets: one for logistics and one for finance. Each team can jump straight to the moment the customer described its issue. If the evidence is unclear, the system sends the issue to a human reviewer before routing it.
 
-[What it does](#what-it-does) · [Who uses it](#who-uses-it) · [Run with Docker](#run-with-docker) · [API](#api) · [Architecture](#architecture) · [AI pipeline](#ai-pipeline) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Workflow](#how-it-works) · [Architecture](#architecture) · [API](#api) · [Verification](#verification)
 
-## What it does
+</div>
 
-A customer calls because an order arrived late and a refund is still missing. One recording can produce **two separate issues**. Logistics gets the delivery issue, finance gets the refund issue, and each team sees the excerpt relevant to its own ticket. If the evidence for the refund is unclear, the system sends that proposal to a reviewer. A call with no complaint can finish without creating a ticket.
+## What teams can do
 
-```mermaid
-flowchart LR
-    Audio["Recorded Persian call"] --> Text["Timed transcript"]
-    Text --> Classify["Classify the call"]
-    Text --> Extract["Extract complaints and evidence"]
-    Classify --> Decision{"Evaluate evidence and routing"}
-    Extract --> Decision
-    Decision -->|Supported issue| Ticket["Department ticket"]
-    Decision -->|Uncertain proposal| Review["Human review"]
-    Decision -->|No complaint| Complete["Complete without a ticket"]
-    Review -->|Approved issue| Ticket
-```
+| Workspace                   | What you can do                                                                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Call intake**             | Upload WAV, MP3, OGG, FLAC, or M4A. Follow progress, retry a failed job, or start a new run while keeping the original recording and earlier results.          |
+| **Transcript and evidence** | Read the timestamped Persian transcript and available summary. Jump from a cited excerpt to the matching point in the recording when you have playback access. |
+| **Human review**            | Assign uncertain proposals to a reviewer who can confirm, correct, reject, or link them to an existing issue, with a record of revisions.                      |
+| **Department queues**       | Route each issue to a primary department and involve supporting departments. Assign an owner, update priority or status, and inspect ticket history.           |
+| **Operations**              | Filter calls and tickets, view date- and department-scoped analytics, and manage department, customer, and routing policy records with authorized access.      |
 
-| Capability | What you can do |
-| --- | --- |
-| **Call intake and playback** | Upload WAV, MP3, OGG, FLAC, or M4A. Follow processing after closing or reloading the page. Reopen the original recording and seek to a cited passage when you have recording access. |
-| **Processing controls** | Inspect the stage timeline and previous runs. Authorized operators can cancel eligible jobs, retry failures, or start a fresh run against the original recording. |
-| **Persian transcript and summary** | Read a timestamped transcript and, when available, a short summary of the selected run. Inspect the original wording behind a complaint. |
-| **AI result inspection** | See call-level classification, complaint-level department alignment, review reasons, and model metadata where available and permitted. |
-| **Complaint review** | Assign uncertain proposals to a reviewer. Confirm, correct, or reject a proposal, or link it to an existing issue where permitted. Corrections retain their revision history. |
-| **Ticket routing and resolution** | Route an issue to a primary department and involve supporting departments. Assign an eligible owner, manage priority and status, and inspect transition history. |
-| **Operations and reporting** | Filter calls and tickets, work from a departmental queue, and track call volume and case status by date and authorized department. |
-| **Administration and audit** | Maintain departments, customer records, and versioned routing policies. Manage application access through authorized API operations and inspect audited activity. |
+## Quick start
 
-## Who uses it
+Run the full application with deterministic Persian demo data on CPU. The demo uses local services and requires no GPU or AI provider key.
 
-- **Support managers** oversee calls and processing, assign reviews, and manage department routing and ticket priorities.
-- **Assigned reviewers** compare a proposed complaint with its original evidence and resolve the cases assigned to them.
-- **Department teams** work their own queues. Primary teams handle assignment and resolution according to role, while supporting teams can view work in scope.
-- **Integration developers** can register recordings and check processing through a source-scoped API client. Live telephony and CRM connectors are outside the current scope.
+**Prerequisites** · Linux, Bash, Docker Engine with Docker Compose, Node.js `26.7.0`, and npm `11.19.0`. Run the following from the repository root. First-time setup may fetch locked dependencies and pinned images.
 
-The browser workspace is built for Persian operators. It uses right-to-left navigation, localized dates and counts, and a desktop layout that stacks on mobile. Evidence, transcript, and playback are grouped on the call page. Analytics include table equivalents for charts.
-
-## Run with Docker
-
-### Full application with demo AI
-
-Use this mode to try the full workspace on CPU with deterministic Persian fixtures. Docker Compose runs Nginx, FastAPI, Keycloak, PostgreSQL, SeaweedFS, Redis, RabbitMQ, the outbox publisher, all Celery workers, and maintenance. Build the React workspace on the host with Node.js `26.7.0` and npm `11.19.0`. Nginx serves the compiled files from `frontend/dist`. You also need Linux, Docker Engine, and Docker Compose. First-time setup may fetch dependencies and pinned images.
-
-Run these commands in Bash from the repository root:
+### Start the stack
 
 ```bash
 npm --prefix frontend ci --no-audit --no-fund
@@ -70,21 +47,93 @@ demo_compose=("${compose[@]}" -f compose.yaml -f compose.frontend.yaml)
 curl -fsS "http://127.0.0.1:${SUPPORT_EDGE_PORT:-18080}/health/ready"
 ```
 
-Open the workspace at **`http://127.0.0.1:18080/`**. Sign in as `synthetic-admin` in the default `support-dev` realm. The isolated development configuration uses `synthetic-browser-only` unless `SUPPORT_BROWSER_PASSWORD` is set. Open **Calls** (تماس‌ها), select **Upload call** (بارگذاری تماس), and submit a valid synthetic recording with its recording time. The default fixture generates a logistics complaint and ticket.
+### Try a call
 
-| Task | Where to go |
-| --- | --- |
-| Try a multi-issue call or a case requiring review | Use `multiple_complaints` or `low_confidence` in the [API demo](#api). |
-| Use an existing Keycloak realm | Match the `support-browser` callback, web origin, and logout settings to your workspace URL. See the [realm template](deploy/support-realm.json). |
-| Change the port, realm, or project settings | Set `SUPPORT_EDGE_PORT` or `SUPPORT_REALM` for Compose. See [`.env.example`](.env.example) for application settings. |
-| Inspect logs | Run `"${demo_compose[@]}" --profile pipeline logs --tail=100`. |
-| Stop the demo | Run `"${demo_compose[@]}" --profile pipeline down`. Named data volumes are preserved. |
+1. Open [the local workspace](http://127.0.0.1:18080/) and sign in as `synthetic-admin` with `synthetic-browser-only` in the default `support-dev` realm. These credentials are for the isolated demo.
+2. Go to **تماس‌ها** (Calls) → **بارگذاری تماس** (Upload call). Select a synthetic recording and enter its recording time.
+3. Open the call detail to follow processing. The default fixture produces a logistics complaint and ticket. The [API examples](#api) cover calls with multiple complaints, uncertain evidence, and no complaint.
 
-For host GPU inference and the optional GapGPT integration, follow [Run with real AI](#run-with-real-ai).
+If you have FFmpeg installed, this command creates a short WAV for the demo. Demo transcripts come from fixtures, so the file can contain a tone.
+
+```bash
+ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=16000:duration=2' fixture.wav
+```
+
+<details>
+<summary>Configuration, logs, and shutdown</summary>
+
+| Task                                               | Where to look                                                                                                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Change the workspace port, realm, or demo password | Set `SUPPORT_EDGE_PORT`, `SUPPORT_REALM`, or `SUPPORT_BROWSER_PASSWORD` before starting Compose. See [application settings](.env.example).             |
+| Use an existing Keycloak realm                     | Configure the `support-browser` callback, web origin, and logout URLs to match the workspace URL. See the [realm template](deploy/support-realm.json). |
+| Check services if startup fails                    | Run `"${demo_compose[@]}" --profile pipeline ps` and `"${demo_compose[@]}" --profile pipeline logs --tail=100` in the same shell.                      |
+| Stop the demo and retain named data volumes        | Run `"${demo_compose[@]}" --profile pipeline down` in the same shell.                                                                                  |
+
+</details>
+
+## How it works
+
+A single call about a late delivery and a missing refund can produce two issues. Logistics receives the delivery ticket and finance receives the refund ticket, each with its own excerpt. If the refund evidence is unclear, the refund proposal goes to review. A call without a complaint can still have a summary.
+
+```mermaid
+flowchart TD
+    Audio["Persian call recording"] --> ASR["Taraneh-WLarge · timed transcription"]
+    ASR --> Transcript["Original transcript"]
+    Transcript --> Classify["Mizan-v3-3B · call classification"]
+    Transcript --> Extract["Qwen via GapGPT · complaints and excerpts"]
+    Extract --> Validate["Validate excerpts against the transcript"]
+    Validate --> Summary["Call highlights"]
+    Classify --> Routing["Align complaints and apply routing policy"]
+    Validate --> Routing
+    Routing -->|Supported issue| Ticket["Department ticket"]
+    Routing -->|Uncertain proposal| Review["Human review"]
+    Routing -->|No complaint| Complete["Complete without a ticket"]
+    Review -->|Approved issue| Ticket
+```
+
+In real AI mode, Taraneh-WLarge runs locally and produces segment IDs with audio timestamps. Mizan runs locally on CUDA with its native SystemOne head and INT4 NF4 double quantization. It can classify an individual complaint again from its original evidence when the call-level result is insufficient. GapGPT serves `qwen3.6-35b-a3b`. One saved, validated response supplies both complaint extraction and the summary. Routing uses classification, verified excerpts, and the policy pinned to the run.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Browser["Persian workspace in the browser"] --> Edge["Nginx edge"]
+    Edge --> API["FastAPI"]
+    Edge --> Identity["Keycloak sign-in"]
+    API -->|Register calls and jobs| Database[("PostgreSQL")]
+    API -->|Store and stream audio| Storage[("Private S3 storage")]
+    API -->|Temporary controls| Cache[("Redis")]
+    Database -->|Committed outbox events| Publisher["Outbox publisher"]
+    Publisher --> Broker["RabbitMQ"]
+    Broker --> Workers["Celery audio, text, and routing workers"]
+    Workers -->|Persist processing results| Database
+    Workers -->|Audio worker reads originals| Storage
+```
+
+| Layer                  | Stack and responsibility                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Workspace and edge** | React, TypeScript, Vite, and Ant Design power the Persian RTL workspace. Nginx serves the frontend and proxies API and OIDC traffic.                                                                                |
+| **API and access**     | FastAPI and Pydantic expose REST endpoints and OpenAPI. Keycloak handles sign-in. The API checks roles and resource grants against PostgreSQL.                                                                      |
+| **Data and media**     | PostgreSQL, SQLAlchemy, and Alembic manage jobs, transcripts, evidence, and versioned histories. Private SeaweedFS stores original audio through an S3-compatible gateway.                                          |
+| **Background work**    | A transactional outbox dispatches jobs through RabbitMQ and Celery. Stage leases, fencing, and stable issue IDs protect against duplicate effects. Redis supports short-lived upload admission and playback grants. |
+| **Observability**      | Structured logs include correlation IDs, and the internal API exposes Prometheus metrics.                                                                                                                           |
+
+Uploads receive `202 Accepted` after the recording and initial job are registered durably. A new processing run keeps previous results and uses the original recording. Human corrections retain their revision history.
 
 ## API
 
-Swagger UI is at `http://127.0.0.1:18080/docs` and the machine-readable contract is at `/openapi.json`. Business endpoints use `/api/v1`. To obtain a local bearer token for the demo, use the seeded Keycloak account and the public `support-browser` client with authorization code and S256 PKCE. The steps below use Bash, `curl`, `jq`, and OpenSSL.
+Open [Swagger UI](http://127.0.0.1:18080/docs) or fetch the [OpenAPI contract](http://127.0.0.1:18080/openapi.json) with the demo running. Business endpoints use `/api/v1`. Integration clients can register recordings and check progress within their authorized source scope.
+
+| Demo scenario         | Expected result                                                 |
+| --------------------- | --------------------------------------------------------------- |
+| `multiple_complaints` | Separate logistics and finance tickets with their own evidence. |
+| `low_confidence`      | A proposal routed to human review.                              |
+| `no_complaint`        | Processing completes without a ticket.                          |
+
+<details>
+<summary>Authenticate, upload, and query tickets with curl</summary>
+
+Use the seeded Keycloak account and the public `support-browser` client with authorization code and S256 PKCE. The example uses Bash, curl, jq, and OpenSSL.
 
 ```bash
 base_url="http://127.0.0.1:${SUPPORT_EDGE_PORT:-18080}"
@@ -134,67 +183,16 @@ curl -fsS "$base_url/api/v1/tickets?call_id=$call_id" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq
 ```
 
-Upload returns `202 Accepted` once the recording and initial job are registered durably. To retry the same upload after a connection failure, reuse its key, file and form values. Versioned mutations use the current `expected_version`. Swagger UI shows the available endpoints and request schemas. The `low_confidence` fixture exercises human review, and `no_complaint` completes without creating a ticket.
+If a connection fails during upload, retry with the same idempotency key, file, and form values. For versioned mutations, send the current `expected_version`.
 
-## Architecture
+</details>
 
-```mermaid
-flowchart TD
-    Browser["Persian workspace in the browser"] --> Edge["Nginx edge"]
-    Edge --> API["FastAPI"]
-    Edge --> Identity["Keycloak sign-in"]
-    API -->|Register calls and jobs| Database[("PostgreSQL")]
-    API -->|Store and stream audio| Storage[("Private S3 storage")]
-    API -->|Temporary controls| Cache[("Redis")]
-    Database -->|Committed outbox events| Publisher["Outbox publisher"]
-    Publisher --> Broker["RabbitMQ"]
-    Broker --> Workers["Celery audio, text, and routing workers"]
-    Workers -->|Persist processing results| Database
-    Workers -->|Audio worker reads originals| Storage
-```
+## Run with real AI
 
-| Layer | Design |
-| --- | --- |
-| **Browser and edge** | React, TypeScript, Vite, and Ant Design. Nginx serves the workspace and proxies API and OIDC traffic. |
-| **Application and identity** | FastAPI and Pydantic expose the REST API. Keycloak handles sign-in. Application roles and resource grants are checked server-side against PostgreSQL. |
-| **Data and media** | PostgreSQL, SQLAlchemy, and Alembic hold jobs, policies, transcripts, evidence, and ticket history. Private SeaweedFS stores original audio through an S3-compatible gateway. |
-| **Background work** | A transactional outbox dispatches to RabbitMQ and Celery. Stage leases, fencing, and stable issue IDs guard against duplicate effects. Redis supports temporary controls such as upload admission and playback grants. |
-| **Operations** | Docker Compose runs the local stack. Structured logs carry correlation IDs and the internal API exposes Prometheus metrics. |
+The local profile runs Taraneh and Mizan on a Linux host with a compatible NVIDIA driver, pinned model weights, and the [pinned Python ML environment](deploy/local-ml-constraints.txt). Docker workers connect through a Unix socket, and the runner gives each model exclusive use of the GPU in turn.
 
-Classification and complaint extraction each read the same original transcript. Routing uses validated evidence and a pinned policy. Reprocessing creates a new run over the original recording and preserves previous results.
-
-## AI pipeline
-
-```mermaid
-flowchart TD
-    Audio["Original Persian recording"] --> ASR["1. ASR: Taraneh-WLarge"]
-    ASR --> Transcript["Original transcript with timed segments"]
-    Transcript --> Mizan["2A. First decision: Mizan-v3-3B"]
-    Transcript --> Qwen["2B. LLM: Qwen via GapGPT"]
-    Qwen --> Validate["3. Validate evidence and save the LLM result"]
-    Validate --> Summary["Call highlights in the workspace"]
-    Validate --> Align["Complaint evidence and department alignment"]
-    Mizan --> Align
-    Align -->|When a separate decision is needed| Reclassify["4. Mizan: second pass on complaint evidence"]
-    Align -->|When the initial decision applies| Policy["5. Apply the pinned routing policy"]
-    Reclassify --> Policy
-    Policy --> Outcome["Department ticket, human review, or no ticket"]
-```
-
-| Stage | Model | What it does |
-| --- | --- | --- |
-| **1. Automatic speech recognition (ASR)** | **Taraneh-WLarge**, local host runtime | Converts the Persian recording to text with segment IDs and audio timings. Operators can use those timings to verify an excerpt against the original recording. |
-| **2A. First decision model** | **Nimruz/Mizan-v3-3B**, native **SystemOne** head | Classifies the whole call against the departments in the run's policy and produces a decision and model scores. It runs locally on CUDA with INT4 NF4 double quantization. |
-| **2B. Large language model (LLM)** | **Qwen `qwen3.6-35b-a3b`**, served by **GapGPT** | Extracts structured complaints, requested actions and supporting excerpts, plus whole-call highlights. The saved response supplies both complaint extraction and the summary. |
-| **4. Complaint-level decision, when needed** | **Mizan-v3-3B** again | Evaluates the original evidence for each relevant complaint, for example when separate issues need different departments or the initial decision is uncertain. |
-
-**What happens after the LLM?** The backend validates the response schema and checks that every cited excerpt matches the original transcript. It saves the valid results, runs complaint-level alignment where needed, and applies the versioned routing policy. Supported issues can become department tickets. Conflicting results, unsupported evidence, and uncertain decisions can go to human review. A call without a complaint can still have a summary.
-
-Both the first Mizan decision and the LLM extraction read the original transcript independently. The summary is for the operator, and routing uses classification, validated evidence, and policy. The workspace exposes selected-run results and model provenance. Speaker diarization and speaker-role inference are outside the current implementation.
-
-### Run with real AI
-
-Use the same application containers and frontend build as the [demo](#full-application-with-demo-ai). The supported real profile runs Taraneh and Mizan **on the Linux host**. Docker workers reach them through a Unix socket, and the runner serializes model use of the GPU. The commands below assume a compatible NVIDIA driver, the pinned model weights, and a host Python ML environment with the [recorded dependency versions](deploy/local-ml-constraints.txt).
+<details>
+<summary>Start the host runner and local AI Compose profile</summary>
 
 In terminal 1, start the runner and leave it running. Set `SUPPORT_ML_HUB` first if your verified Hugging Face model cache is elsewhere.
 
@@ -238,9 +236,13 @@ Open `http://127.0.0.1:18081/` and submit a synthetic recording with intelligibl
 
 **To enable GapGPT on a new, organization-authorized deployment**, set `SUPPORT_GAPGPT_KEY_FILE` to the approved private key file and append `-f compose.gapgpt-customer.yaml` after `compose.local-ml.yaml` in the `real_compose` array before startup. The text worker receives the credential and sends transcript text through the restricted provider proxy. The isolated verification harness also has an explicit `--live-ai` mode for the pinned synthetic fixture and a separately authorized request budget.
 
-## Testing and project status
+</details>
 
-For host-side checks use Python `3.12.16` and uv `0.13.10`. The frontend commands assume the locked dependencies from the demo setup are installed.
+## Verification
+
+The local verification record includes **271 backend tests**, **143 frontend tests**, and **18 browser scenarios** across Part 3A and its follow-ups. A separate synthetic call exercised Taraneh, Mizan, and GapGPT end to end.
+
+For host-side checks, use Python `3.12.16` and uv `0.13.10`. Frontend checks use the dependencies installed in the quick start.
 
 ```bash
 make setup
@@ -250,20 +252,17 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run test:coverage
 ```
 
-`make verify` runs the isolated backend regression and coverage gates. The [browser CI configuration](.github/workflows/part3a-frontend.yml) shows how the authenticated Playwright suite runs against an isolated real backend with demo AI. Recorded local verification includes **271 backend tests**, **143 frontend tests**, and **18 browser scenarios** across Part 3A acceptance and its summary follow-up. Real AI was also exercised separately with a synthetic call.
+`make verify` runs the isolated backend regression and coverage gates. The browser workflow runs authenticated Playwright scenarios against an isolated backend with demo AI on a preprovisioned runner. Hosted CI execution remains unverified. [Backend workflow](.github/workflows/verify.yml) · [Browser workflow](.github/workflows/part3a-frontend.yml)
 
-The local release covers the backend, AI integrations, and Persian workspace. Production mode is disabled. Hosted CI execution, live integration connectors, external notification delivery, and production qualification remain outside the locally verified scope.
+> [!NOTE]
+> The current release is for local use. Production mode is disabled. Live CRM and telephony connectors, external notifications, speaker diarization, and speaker-role inference remain outside the current scope.
 
 ## Repository guide
 
-| Path | Contents |
-| --- | --- |
-| [`src/support_ai/`](src/support_ai/) | API, durable registration, workflow, workers, and AI providers |
-| [`frontend/`](frontend/) | Workspace, typed API client, and browser tests |
-| [`migrations/`](migrations/) and [`deploy/`](deploy/) | Database revisions and service configuration |
-| [`tests/`](tests/) and [`scripts/`](scripts/) | Backend tests and verification tools |
+| Path                                                       | Contents                                                                                         |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [`src/support_ai/`](src/support_ai/)                       | REST API, persistence, workflow, workers, and AI providers                                       |
+| [`frontend/`](frontend/)                                   | Persian workspace, typed API client, and browser tests                                           |
+| [`migrations/`](migrations/) and [`deploy/`](deploy/)      | Database revisions and service configuration                                                     |
+| [`tests/`](tests/) and [`scripts/`](scripts/)              | Backend tests and verification tools                                                             |
 | [`tools/architecture-studio/`](tools/architecture-studio/) | Local explorer for repository-derived architecture, API contracts, schemas, and change proposals |
-
-## Documentation
-
-The full project documentation will be published soon. In the meantime, this README covers local setup, architecture, Docker, and the AI pipeline. Run the application to browse the API contract at `/docs` or download it from `/openapi.json`.
