@@ -77,10 +77,10 @@ A single call about a late delivery and a missing refund can produce two issues.
 
 ```mermaid
 flowchart TD
-    Audio["Persian call recording"] --> ASR["Taraneh-WLarge · timed transcription"]
+    Audio["Persian call recording"] --> ASR["ASR: Taraneh-WLarge · timestamped Persian transcription"]
     ASR --> Transcript["Original transcript"]
-    Transcript --> Classify["Mizan-v3-3B · call classification"]
-    Transcript --> Extract["Qwen via GapGPT · complaints and excerpts"]
+    Transcript --> Classify["Decision model: Mizan-v3-3B (SystemOne) · call classification"]
+    Transcript --> Extract["LLM: qwen3.6-35b-a3b via GapGPT · complaint and evidence extraction"]
     Extract --> Validate["Validate excerpts against the transcript"]
     Validate --> Summary["Call highlights"]
     Classify --> Routing["Align complaints and apply routing policy"]
